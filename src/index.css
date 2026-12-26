@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Cormorant Garamond", Georgia, Cambria, serif;
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-navy-950: #001B3D;
+  --color-navy-900: #002657;
+  --color-navy-800: #003371;
+  --color-navy-700: #0D4488;
+  --color-navy-50: #F0F4F9;
+  --color-gold-600: #99793D;
+  --color-gold-500: #B08E4D;
+  --color-gold-200: #E5D7B8;
+  --color-graphite: #4A4F55;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #f3f5f8;
+    color: #0f172a;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+  }
+}
+
+.font-brand {
+  font-family: var(--font-serif);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Executive architectural drafting canvas */
+.blueprint-grid {
+  background-color: #fafcff;
+  background-image:
+    linear-gradient(to right, rgba(0, 51, 113, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 51, 113, 0.045) 1px, transparent 1px),
+    linear-gradient(to right, rgba(0, 51, 113, 0.085) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 51, 113, 0.085) 1px, transparent 1px);
+  background-size: 20px 20px, 20px 20px, 100px 100px, 100px 100px;
+}
+
+/* Subtle executive letterhead divider (royal navy + hairline gold) */
+.mnc-rule {
+  height: 3px;
+  background: linear-gradient(
+    to bottom,
+    #003371 0px,
+    #003371 1.5px,
+    transparent 1.5px,
+    transparent 2.25px,
+    #b08e4d 2.25px,
+    #b08e4d 3px
+  );
+}
+
+.mnc-sheet-shadow {
+  box-shadow:
+    0 1px 2px rgba(0, 27, 61, 0.04),
+    0 12px 32px -12px rgba(0, 27, 61, 0.12);
+}
+
+/* Print optimization for A4 Quotations */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 9mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    border-radius: 0 !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Sri Shambhavi UPVC Quote Studio",
+  "description": "Interactive uPVC window and door design and quotation studio with live visual elevations, automatic pricing, cloud sync, and printable PDF quotations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

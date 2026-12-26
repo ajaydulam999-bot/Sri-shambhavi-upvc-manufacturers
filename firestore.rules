@@ -1,0 +1,443 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Primitives
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isOptionalStringMax(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isBoundedNumber(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isValidFrameRates(rates) {
+      return rates is map
+        && rates.keys().hasAll(['white', 'anthracite', 'golden-oak', 'dark-walnut', 'matte-black'])
+        && rates.keys().hasOnly(['white', 'anthracite', 'golden-oak', 'dark-walnut', 'matte-black'])
+        && isBoundedNumber(rates['white'], 0, 10000)
+        && isBoundedNumber(rates['anthracite'], 0, 10000)
+        && isBoundedNumber(rates['golden-oak'], 0, 10000)
+        && isBoundedNumber(rates['dark-walnut'], 0, 10000)
+        && isBoundedNumber(rates['matte-black'], 0, 10000);
+    }
+
+    function isValidSeriesAddons(addons) {
+      return addons is map
+        && addons.keys().hasAll(['60-series', '80-series', '95-series', '112-series'])
+        && addons.keys().hasOnly(['60-series', '80-series', '95-series', '112-series'])
+        && isBoundedNumber(addons['60-series'], 0, 10000)
+        && isBoundedNumber(addons['80-series'], 0, 10000)
+        && isBoundedNumber(addons['95-series'], 0, 10000)
+        && isBoundedNumber(addons['112-series'], 0, 10000);
+    }
+
+    function isValidGlassUpgrades(glass) {
+      return glass is map
+        && glass.keys().hasAll(['clear-5mm', 'tinted-grey', 'tinted-bronze', 'tinted-blue', 'frosted', 'dgu-double', 'toughened-8mm'])
+        && glass.keys().hasOnly(['clear-5mm', 'tinted-grey', 'tinted-bronze', 'tinted-blue', 'frosted', 'dgu-double', 'toughened-8mm'])
+        && isBoundedNumber(glass['clear-5mm'], 0, 10000)
+        && isBoundedNumber(glass['tinted-grey'], 0, 10000)
+        && isBoundedNumber(glass['tinted-bronze'], 0, 10000)
+        && isBoundedNumber(glass['tinted-blue'], 0, 10000)
+        && isBoundedNumber(glass['frosted'], 0, 10000)
+        && isBoundedNumber(glass['dgu-double'], 0, 10000)
+        && isBoundedNumber(glass['toughened-8mm'], 0, 10000);
+    }
+
+    function isValidWarranty(w) {
+      return w is map
+        && w.keys().hasAll(['profileYears', 'hardwareYears', 'workmanshipYears', 'glassNote', 'coverageSummary', 'exclusions', 'careGuide'])
+        && w.keys().hasOnly(['profileYears', 'hardwareYears', 'workmanshipYears', 'glassNote', 'coverageSummary', 'exclusions', 'careGuide'])
+        && isBoundedNumber(w.profileYears, 0, 50)
+        && isBoundedNumber(w.hardwareYears, 0, 50)
+        && isBoundedNumber(w.workmanshipYears, 0, 50)
+        && isOptionalStringMax(w.glassNote, 400)
+        && isOptionalStringMax(w.coverageSummary, 1200)
+        && isOptionalStringMax(w.exclusions, 1200)
+        && isOptionalStringMax(w.careGuide, 1200);
+    }
+
+    function isValidHardwareEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['brand', 'grade', 'spec'])
+        && entry.keys().hasOnly(['brand', 'grade', 'spec'])
+        && isOptionalStringMax(entry.brand, 100)
+        && isOptionalStringMax(entry.grade, 100)
+        && isOptionalStringMax(entry.spec, 300);
+    }
+
+    function isValidHardware(hw) {
+      return hw is map
+        && hw.keys().hasAll(['rollers', 'locking', 'hinges', 'handles', 'gaskets', 'reinforcement', 'fasteners', 'sealant'])
+        && hw.keys().hasOnly(['rollers', 'locking', 'hinges', 'handles', 'gaskets', 'reinforcement', 'fasteners', 'sealant'])
+        && isValidHardwareEntry(hw.rollers)
+        && isValidHardwareEntry(hw.locking)
+        && isValidHardwareEntry(hw.hinges)
+        && isValidHardwareEntry(hw.handles)
+        && isValidHardwareEntry(hw.gaskets)
+        && isValidHardwareEntry(hw.reinforcement)
+        && isValidHardwareEntry(hw.fasteners)
+        && isValidHardwareEntry(hw.sealant);
+    }
+
+    function isValidBankDetails(b) {
+      return b is map
+        && b.keys().hasAll(['accountName', 'accountNumber', 'bankName', 'ifsc', 'branch'])
+        && b.keys().hasOnly(['accountName', 'accountNumber', 'bankName', 'ifsc', 'branch'])
+        && isOptionalStringMax(b.accountName, 120)
+        && isOptionalStringMax(b.accountNumber, 40)
+        && isOptionalStringMax(b.bankName, 120)
+        && isOptionalStringMax(b.ifsc, 20)
+        && isOptionalStringMax(b.branch, 120);
+    }
+
+    // ---------------------------------------------------------
+    // Entity Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidCompanySettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'companyName', 'tagline', 'address', 'phone', 'email',
+          'gstin', 'coverLetter', 'bankDetails', 'terms', 'defaultGstPercent', 'defaultValidityDays',
+          'minBillableSqFt', 'meshRatePerSqFt', 'grillRatePerSqFt',
+          'installationPerSqFt', 'exhaustCutoutFlat', 'frameRates',
+          'seriesAddons', 'glassUpgrades', 'warranty', 'hardware', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'companyName', 'tagline', 'address', 'phone', 'email',
+          'gstin', 'coverLetter', 'bankDetails', 'terms', 'defaultGstPercent', 'defaultValidityDays',
+          'minBillableSqFt', 'meshRatePerSqFt', 'grillRatePerSqFt',
+          'installationPerSqFt', 'exhaustCutoutFlat', 'frameRates',
+          'seriesAddons', 'glassUpgrades', 'warranty', 'hardware', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120
+        && isOptionalStringMax(data.tagline, 160)
+        && isOptionalStringMax(data.address, 300)
+        && isOptionalStringMax(data.phone, 40)
+        && isOptionalStringMax(data.email, 120)
+        && isOptionalStringMax(data.gstin, 30)
+        && isOptionalStringMax(data.coverLetter, 1500)
+        && isValidBankDetails(data.bankDetails)
+        && isOptionalStringMax(data.terms, 4000)
+        && isBoundedNumber(data.defaultGstPercent, 0, 28)
+        && isBoundedNumber(data.defaultValidityDays, 1, 365)
+        && isBoundedNumber(data.minBillableSqFt, 0, 100)
+        && isBoundedNumber(data.meshRatePerSqFt, 0, 5000)
+        && isBoundedNumber(data.grillRatePerSqFt, 0, 5000)
+        && isBoundedNumber(data.installationPerSqFt, 0, 5000)
+        && isBoundedNumber(data.exhaustCutoutFlat, 0, 25000)
+        && isValidFrameRates(data.frameRates)
+        && isValidSeriesAddons(data.seriesAddons)
+        && isValidGlassUpgrades(data.glassUpgrades)
+        && isValidWarranty(data.warranty)
+        && isValidHardware(data.hardware)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuotation(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'quoteNumber', 'customerName', 'customerPhone', 'customerEmail',
+          'customerAddress', 'siteName', 'profileWarranty', 'hardwareWarranty',
+          'serviceWarranty', 'quoteDate', 'validityDays',
+          'status', 'notes', 'gstPercent', 'discountPercent',
+          'installationCharge', 'transportCharge', 'totalItems',
+          'totalQty', 'totalAreaSqFt', 'subtotal', 'grandTotal',
+          'paidAmount', 'paidOutAmount', 'invoiceNumber', 'invoiceDate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'quoteNumber', 'customerName', 'customerPhone', 'customerEmail',
+          'customerAddress', 'siteName', 'profileWarranty', 'hardwareWarranty',
+          'serviceWarranty', 'quoteDate', 'validityDays',
+          'status', 'notes', 'gstPercent', 'discountPercent',
+          'installationCharge', 'transportCharge', 'totalItems',
+          'totalQty', 'totalAreaSqFt', 'subtotal', 'grandTotal',
+          'paidAmount', 'paidOutAmount', 'invoiceNumber', 'invoiceDate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.quoteNumber is string && data.quoteNumber.size() >= 1 && data.quoteNumber.size() <= 40 && data.quoteNumber.matches('^[a-zA-Z0-9\\-/ ]+$')
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && isOptionalStringMax(data.customerPhone, 40)
+        && isOptionalStringMax(data.customerEmail, 120)
+        && isOptionalStringMax(data.customerAddress, 300)
+        && isOptionalStringMax(data.siteName, 120)
+        && isOptionalStringMax(data.profileWarranty, 80)
+        && isOptionalStringMax(data.hardwareWarranty, 80)
+        && isOptionalStringMax(data.serviceWarranty, 80)
+        && data.quoteDate is string && data.quoteDate.size() <= 20 && data.quoteDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isBoundedNumber(data.validityDays, 1, 365)
+        && data.status in ['draft', 'sent', 'accepted', 'cancelled']
+        && isOptionalStringMax(data.notes, 800)
+        && isBoundedNumber(data.gstPercent, 0, 28)
+        && isBoundedNumber(data.discountPercent, 0, 50)
+        && isBoundedNumber(data.installationCharge, 0, 500000)
+        && isBoundedNumber(data.transportCharge, 0, 500000)
+        && isBoundedNumber(data.totalItems, 0, 200)
+        && isBoundedNumber(data.totalQty, 0, 2000)
+        && isBoundedNumber(data.totalAreaSqFt, 0, 500000)
+        && isBoundedNumber(data.subtotal, 0, 100000000)
+        && isBoundedNumber(data.grandTotal, 0, 100000000)
+        && isBoundedNumber(data.paidAmount, 0, 100000000)
+        && isBoundedNumber(data.paidOutAmount, 0, 100000000)
+        && isOptionalStringMax(data.invoiceNumber, 40)
+        && isOptionalStringMax(data.invoiceDate, 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuotationItem(data, userId, quoteId) {
+      return data.keys().hasAll([
+          'ownerId', 'quoteId', 'sortOrder', 'code', 'location',
+          'windowType', 'profileBrand', 'profileSeries', 'widthMm', 'heightMm', 'displayUnit', 'frameColor',
+          'glassType', 'glassSpec', 'hardwareSpec', 'hasMesh', 'hasGrill', 'hasTopFixed', 'topFixedMm',
+          'hasBottomFixed', 'bottomFixedMm', 'hasExhaustCutout', 'openDirection',
+          'quantity', 'areaSqFt', 'ratePerSqFt', 'meshAddonSqFt',
+          'grillAddonSqFt', 'exhaustFlatCharge', 'lineTotal', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'quoteId', 'sortOrder', 'code', 'location',
+          'windowType', 'profileBrand', 'profileSeries', 'widthMm', 'heightMm', 'displayUnit', 'frameColor',
+          'glassType', 'glassSpec', 'hardwareSpec', 'hasMesh', 'hasGrill', 'hasTopFixed', 'topFixedMm',
+          'hasBottomFixed', 'bottomFixedMm', 'hasExhaustCutout', 'openDirection',
+          'quantity', 'areaSqFt', 'ratePerSqFt', 'meshAddonSqFt',
+          'grillAddonSqFt', 'exhaustFlatCharge', 'lineTotal', 'remarks', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.quoteId is string && data.quoteId == quoteId
+        && isBoundedNumber(data.sortOrder, 0, 500)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 20
+        && isOptionalStringMax(data.location, 80)
+        && data.windowType in [
+          'sliding-2', 'sliding-2-5', 'sliding-3', 'sliding-4', 'casement-2', 'casement-1',
+          'fixed', 'top-hung', 'sliding-fixed-bottom', 'sliding-fixed-top',
+          'french-door', 'casement-door', 'louver-partition'
+        ]
+        && isOptionalStringMax(data.profileBrand, 80)
+        && data.profileSeries in ['60-series', '80-series', '95-series', '112-series']
+        && isBoundedNumber(data.widthMm, 200, 10000)
+        && isBoundedNumber(data.heightMm, 200, 6000)
+        && data.displayUnit in ['ft', 'mm', 'in']
+        && data.frameColor in ['white', 'anthracite', 'golden-oak', 'dark-walnut', 'matte-black']
+        && data.glassType in ['clear-5mm', 'tinted-grey', 'tinted-bronze', 'tinted-blue', 'frosted', 'dgu-double', 'toughened-8mm']
+        && isOptionalStringMax(data.glassSpec, 140)
+        && isOptionalStringMax(data.hardwareSpec, 200)
+        && data.hasMesh is bool
+        && data.hasGrill is bool
+        && data.hasTopFixed is bool
+        && isBoundedNumber(data.topFixedMm, 0, 2500)
+        && data.hasBottomFixed is bool
+        && isBoundedNumber(data.bottomFixedMm, 0, 2500)
+        && data.hasExhaustCutout is bool
+        && data.openDirection in ['left', 'right', 'both']
+        && isBoundedNumber(data.quantity, 1, 500)
+        && isBoundedNumber(data.areaSqFt, 0, 1000)
+        && isBoundedNumber(data.ratePerSqFt, 0, 10000)
+        && isBoundedNumber(data.meshAddonSqFt, 0, 2000)
+        && isBoundedNumber(data.grillAddonSqFt, 0, 2000)
+        && isBoundedNumber(data.exhaustFlatCharge, 0, 25000)
+        && isBoundedNumber(data.lineTotal, 0, 50000000)
+        && isOptionalStringMax(data.remarks, 200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data, userId, quoteId) {
+      return data.keys().hasAll([
+          'ownerId', 'quoteId', 'direction', 'stage', 'amount',
+          'paymentDate', 'mode', 'reference', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'quoteId', 'direction', 'stage', 'amount',
+          'paymentDate', 'mode', 'reference', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.quoteId is string && data.quoteId == quoteId
+        && data.direction in ['in', 'out']
+        && isOptionalStringMax(data.stage, 80)
+        && isBoundedNumber(data.amount, 0.01, 100000000)
+        && data.paymentDate is string && data.paymentDate.size() <= 20 && data.paymentDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.mode in ['UPI', 'NEFT/RTGS', 'Cash', 'Cheque', 'Card', 'Other']
+        && isOptionalStringMax(data.reference, 100)
+        && isOptionalStringMax(data.note, 250)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isParentQuoteEditableAfter(userId, quoteId) {
+      let parentPath = /databases/$(database)/documents/users/$(userId)/quotations/$(quoteId);
+      return existsAfter(parentPath)
+        && getAfter(parentPath).data.ownerId == request.auth.uid
+        && getAfter(parentPath).data.status in ['draft', 'sent'];
+    }
+
+    function canDeleteItemForOwner(userId, quoteId) {
+      let parentPath = /databases/$(database)/documents/users/$(userId)/quotations/$(quoteId);
+      return exists(parentPath) && get(parentPath).data.ownerId == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // Collection Rules
+    // ---------------------------------------------------------
+    match /users/{userId}/profile/{docId} {
+      allow get: if isOwner(userId) && isValidId(docId) && docId == 'settings';
+      allow create: if isOwner(userId)
+        && isValidId(docId)
+        && docId == 'settings'
+        && isValidCompanySettings(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(docId)
+        && docId == 'settings'
+        && isValidCompanySettings(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'companyName', 'tagline', 'address', 'phone', 'email',
+          'gstin', 'coverLetter', 'bankDetails', 'terms', 'defaultGstPercent', 'defaultValidityDays',
+          'minBillableSqFt', 'meshRatePerSqFt', 'grillRatePerSqFt',
+          'installationPerSqFt', 'exhaustCutoutFlat', 'frameRates',
+          'seriesAddons', 'glassUpgrades', 'warranty', 'hardware', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /users/{userId}/quotations/{quoteId} {
+      allow get: if isOwner(userId) && isValidId(quoteId) && existing().ownerId == request.auth.uid;
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isOwner(userId)
+        && isValidId(quoteId)
+        && isValidQuotation(incoming(), userId)
+        && incoming().status == 'draft'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(quoteId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isValidQuotation(incoming(), userId)
+            && existing().status in ['draft', 'sent']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'quoteNumber', 'customerName', 'customerPhone', 'customerEmail',
+              'customerAddress', 'siteName', 'profileWarranty', 'hardwareWarranty',
+              'serviceWarranty', 'quoteDate', 'validityDays', 'notes', 'gstPercent',
+              'discountPercent', 'installationCharge', 'transportCharge',
+              'totalItems', 'totalQty', 'totalAreaSqFt', 'subtotal',
+              'grandTotal', 'paidAmount', 'paidOutAmount', 'invoiceNumber',
+              'invoiceDate', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().status in ['draft', 'sent']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && incoming().status in ['draft', 'sent', 'accepted', 'cancelled']
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'paidAmount', 'paidOutAmount', 'invoiceNumber', 'invoiceDate', 'updatedAt'
+            ])
+            && isBoundedNumber(incoming().paidAmount, 0, 100000000)
+            && isBoundedNumber(incoming().paidOutAmount, 0, 100000000)
+            && isOptionalStringMax(incoming().invoiceNumber, 40)
+            && isOptionalStringMax(incoming().invoiceDate, 20)
+          )
+        );
+
+      allow delete: if isOwner(userId) && isValidId(quoteId) && existing().ownerId == request.auth.uid;
+
+      match /items/{itemId} {
+        allow get: if isOwner(userId) && isValidId(quoteId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(quoteId)
+          && isValidId(itemId)
+          && isValidQuotationItem(incoming(), userId, quoteId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isParentQuoteEditableAfter(userId, quoteId);
+
+        allow update: if isOwner(userId)
+          && isValidId(quoteId)
+          && isValidId(itemId)
+          && isValidQuotationItem(incoming(), userId, quoteId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().quoteId == existing().quoteId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sortOrder', 'code', 'location', 'windowType', 'profileBrand', 'profileSeries', 'widthMm',
+            'heightMm', 'displayUnit', 'frameColor', 'glassType', 'glassSpec', 'hardwareSpec',
+            'hasMesh', 'hasGrill', 'hasTopFixed', 'topFixedMm',
+            'hasBottomFixed', 'bottomFixedMm', 'hasExhaustCutout',
+            'openDirection', 'quantity', 'areaSqFt', 'ratePerSqFt',
+            'meshAddonSqFt', 'grillAddonSqFt', 'exhaustFlatCharge', 'lineTotal', 'remarks',
+            'updatedAt'
+          ])
+          && isParentQuoteEditableAfter(userId, quoteId);
+
+        allow delete: if isOwner(userId)
+          && isValidId(quoteId)
+          && isValidId(itemId)
+          && existing().ownerId == request.auth.uid
+          && canDeleteItemForOwner(userId, quoteId);
+      }
+
+      match /payments/{paymentId} {
+        allow get: if isOwner(userId) && isValidId(quoteId) && isValidId(paymentId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(quoteId)
+          && isValidId(paymentId)
+          && isValidPayment(incoming(), userId, quoteId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && canDeleteItemForOwner(userId, quoteId);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId)
+          && isValidId(quoteId)
+          && isValidId(paymentId)
+          && existing().ownerId == request.auth.uid
+          && canDeleteItemForOwner(userId, quoteId);
+      }
+    }
+  }
+}

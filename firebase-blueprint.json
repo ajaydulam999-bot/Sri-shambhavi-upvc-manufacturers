@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "CompanySettings": {
+      "title": "CompanySettings",
+      "description": "Company letterhead, user-defined pricing rates, warranty terms, and hardware quality specifications.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 120 },
+        "gstin": { "type": "string", "maxLength": 30 },
+        "coverLetter": { "type": "string", "maxLength": 1500 },
+        "bankDetails": { "type": "object" },
+        "terms": { "type": "string", "maxLength": 4000 },
+        "defaultGstPercent": { "type": "number" },
+        "defaultValidityDays": { "type": "number" },
+        "minBillableSqFt": { "type": "number" },
+        "meshRatePerSqFt": { "type": "number" },
+        "grillRatePerSqFt": { "type": "number" },
+        "installationPerSqFt": { "type": "number" },
+        "exhaustCutoutFlat": { "type": "number" },
+        "frameRates": { "type": "object" },
+        "seriesAddons": { "type": "object" },
+        "glassUpgrades": { "type": "object" },
+        "warranty": { "type": "object" },
+        "hardware": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "companyName",
+        "tagline",
+        "address",
+        "phone",
+        "email",
+        "gstin",
+        "coverLetter",
+        "bankDetails",
+        "terms",
+        "defaultGstPercent",
+        "defaultValidityDays",
+        "minBillableSqFt",
+        "meshRatePerSqFt",
+        "grillRatePerSqFt",
+        "installationPerSqFt",
+        "exhaustCutoutFlat",
+        "frameRates",
+        "seriesAddons",
+        "glassUpgrades",
+        "warranty",
+        "hardware",
+        "updatedAt"
+      ]
+    },
+    "Quotation": {
+      "title": "Quotation",
+      "description": "Customer uPVC window and door quotation header with computed summary totals.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quoteNumber": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9\\-/ ]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "customerEmail": { "type": "string", "maxLength": 120 },
+        "customerAddress": { "type": "string", "maxLength": 300 },
+        "siteName": { "type": "string", "maxLength": 120 },
+        "profileWarranty": { "type": "string", "maxLength": 80 },
+        "hardwareWarranty": { "type": "string", "maxLength": 80 },
+        "serviceWarranty": { "type": "string", "maxLength": 80 },
+        "quoteDate": { "type": "string", "maxLength": 20, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "validityDays": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "sent", "accepted", "cancelled"] },
+        "notes": { "type": "string", "maxLength": 800 },
+        "gstPercent": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "installationCharge": { "type": "number" },
+        "transportCharge": { "type": "number" },
+        "totalItems": { "type": "number" },
+        "totalQty": { "type": "number" },
+        "totalAreaSqFt": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "paidOutAmount": { "type": "number" },
+        "invoiceNumber": { "type": "string", "maxLength": 40 },
+        "invoiceDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "quoteNumber", "customerName", "customerPhone", "customerEmail",
+        "customerAddress", "siteName", "profileWarranty", "hardwareWarranty",
+        "serviceWarranty", "quoteDate", "validityDays", "status", "notes", "gstPercent",
+        "discountPercent", "installationCharge", "transportCharge", "totalItems",
+        "totalQty", "totalAreaSqFt", "subtotal", "grandTotal", "paidAmount", "paidOutAmount",
+        "invoiceNumber", "invoiceDate", "createdAt", "updatedAt"
+      ]
+    },
+    "QuotationItem": {
+      "title": "QuotationItem",
+      "description": "Individual window or door design configuration and pricing line item belonging to a quotation.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quoteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sortOrder": { "type": "number" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "location": { "type": "string", "maxLength": 80 },
+        "windowType": {
+          "type": "string",
+          "enum": [
+            "sliding-2", "sliding-2-5", "sliding-3", "sliding-4", "casement-2", "casement-1",
+            "fixed", "top-hung", "sliding-fixed-bottom", "sliding-fixed-top",
+            "french-door", "casement-door", "louver-partition"
+          ]
+        },
+        "profileBrand": { "type": "string", "maxLength": 80 },
+        "profileSeries": {
+          "type": "string",
+          "enum": ["60-series", "80-series", "95-series", "112-series"]
+        },
+        "widthMm": { "type": "number" },
+        "heightMm": { "type": "number" },
+        "displayUnit": { "type": "string", "enum": ["ft", "mm", "in"] },
+        "frameColor": {
+          "type": "string",
+          "enum": ["white", "anthracite", "golden-oak", "dark-walnut", "matte-black"]
+        },
+        "glassType": {
+          "type": "string",
+          "enum": [
+            "clear-5mm", "tinted-grey", "tinted-bronze", "tinted-blue",
+            "frosted", "dgu-double", "toughened-8mm"
+          ]
+        },
+        "glassSpec": { "type": "string", "maxLength": 140 },
+        "hardwareSpec": { "type": "string", "maxLength": 200 },
+        "hasMesh": { "type": "boolean" },
+        "hasGrill": { "type": "boolean" },
+        "hasTopFixed": { "type": "boolean" },
+        "topFixedMm": { "type": "number" },
+        "hasBottomFixed": { "type": "boolean" },
+        "bottomFixedMm": { "type": "number" },
+        "hasExhaustCutout": { "type": "boolean" },
+        "openDirection": { "type": "string", "enum": ["left", "right", "both"] },
+        "quantity": { "type": "number" },
+        "areaSqFt": { "type": "number" },
+        "ratePerSqFt": { "type": "number" },
+        "meshAddonSqFt": { "type": "number" },
+        "grillAddonSqFt": { "type": "number" },
+        "exhaustFlatCharge": { "type": "number" },
+        "lineTotal": { "type": "number" },
+        "remarks": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "quoteId", "sortOrder", "code", "location", "windowType",
+        "profileBrand", "profileSeries", "widthMm", "heightMm", "displayUnit", "frameColor",
+        "glassType", "glassSpec", "hardwareSpec", "hasMesh", "hasGrill",
+        "hasTopFixed", "topFixedMm", "hasBottomFixed", "bottomFixedMm",
+        "hasExhaustCutout", "openDirection", "quantity", "areaSqFt",
+        "ratePerSqFt", "meshAddonSqFt", "grillAddonSqFt", "exhaustFlatCharge",
+        "lineTotal", "remarks", "createdAt", "updatedAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Customer payment-in (initial advance, middle stage, final) or payment-out (refund/adjustment) transaction for a quotation.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quoteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "direction": { "type": "string", "enum": ["in", "out"] },
+        "stage": { "type": "string", "maxLength": 80 },
+        "amount": { "type": "number" },
+        "paymentDate": { "type": "string", "maxLength": 20, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "mode": { "type": "string", "enum": ["UPI", "NEFT/RTGS", "Cash", "Cheque", "Card", "Other"] },
+        "reference": { "type": "string", "maxLength": 100 },
+        "note": { "type": "string", "maxLength": 250 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "quoteId", "direction", "stage", "amount", "paymentDate",
+        "mode", "reference", "note", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/settings": {
+      "schema": { "$ref": "#/entities/CompanySettings" },
+      "description": "Private company profile, editable rates, warranty terms, and hardware quality specs."
+    },
+    "/users/{userId}/quotations/{quoteId}": {
+      "schema": { "$ref": "#/entities/Quotation" },
+      "description": "Customer quotation documents owned by userId."
+    },
+    "/users/{userId}/quotations/{quoteId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/QuotationItem" },
+      "description": "Window and door line items scoped under a quotation owned by userId."
+    },
+    "/users/{userId}/quotations/{quoteId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Customer payment in/out ledger entries scoped under a quotation owned by userId."
+    }
+  }
+}
