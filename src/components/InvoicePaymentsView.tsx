@@ -44,6 +44,7 @@ interface InvoicePaymentsViewProps {
   onAddPayment: (payment: PaymentRecord) => Promise<void>;
   onDeletePayment: (paymentId: string) => Promise<void>;
   onSaveQuoteFirst: () => Promise<void>;
+  onAutoArchive?: (reason: string) => void;
 }
 
 export const InvoicePaymentsView: React.FC<InvoicePaymentsViewProps> = ({
@@ -58,6 +59,7 @@ export const InvoicePaymentsView: React.FC<InvoicePaymentsViewProps> = ({
   onAddPayment,
   onDeletePayment,
   onSaveQuoteFirst,
+  onAutoArchive,
 }) => {
   const [direction, setDirection] = useState<PaymentDirection>('in');
   const [stage, setStage] = useState<string>(PAYMENT_IN_STAGES[0]);
@@ -167,7 +169,8 @@ export const InvoicePaymentsView: React.FC<InvoicePaymentsViewProps> = ({
         payments,
         settings,
       });
-      setPdfNotice({ text: `Downloaded ${filename}` });
+      setPdfNotice({ text: `Downloaded ${filename} and saved to archive.` });
+      onAutoArchive?.('Invoice PDF downloaded');
       window.setTimeout(() => setPdfNotice(null), 4000);
     } catch (err) {
       const msg = err instanceof Error && err.message ? err.message : '';
@@ -662,6 +665,7 @@ export const InvoicePaymentsView: React.FC<InvoicePaymentsViewProps> = ({
             href={waHref}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={() => onAutoArchive?.('Invoice sent via WhatsApp')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#15803D] rounded-md hover:bg-[#166534]"
           >
             <MessageCircle className="w-3.5 h-3.5" />

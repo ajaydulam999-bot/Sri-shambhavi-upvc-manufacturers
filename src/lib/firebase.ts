@@ -8,7 +8,6 @@ import {
   getDocs,
   getFirestore,
   limit,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -89,6 +88,31 @@ export function handleFirestoreError(
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
+}
+
+export function getReadableFirestoreError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  let inner = raw;
+  try {
+    const parsed = JSON.parse(raw) as { error?: string };
+    if (parsed?.error) inner = parsed.error;
+  } catch {
+    // Plain error string
+  }
+  const lower = inner.toLowerCase();
+  if (lower.includes('quota')) {
+    return 'Daily cloud storage limit reached. Your quote is saved safely on this device.';
+  }
+  if (lower.includes('permission') || lower.includes('insufficient')) {
+    return 'Cloud permission denied. Please sign out and sign in again with srishambhaviupvc@gmail.com.';
+  }
+  if (lower.includes('offline') || lower.includes('network') || lower.includes('unavailable')) {
+    return 'No internet connection. Your quote is saved safely on this device and will sync when online.';
+  }
+  if (lower.includes('index')) {
+    return 'Cloud index is still updating. Your quote is saved safely on this device.';
+  }
+  return inner.slice(0, 120) || 'Could not reach cloud database. Saved safely on this device.';
 }
 
 async function testConnection() {
@@ -241,11 +265,10 @@ export async function listQuotations(uid: string): Promise<QuotationHeader[]> {
     const q = query(
       collection(db, 'users', uid, 'quotations'),
       where('ownerId', '==', uid),
-      orderBy('updatedAt', 'desc'),
-      limit(50)
+      limit(200)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
+    const rows = snap.docs.map((d) => {
       const data = d.data() as Record<string, unknown>;
       const createdAt = data.createdAt as Timestamp | undefined;
       const updatedAt = data.updatedAt as Timestamp | undefined;
@@ -282,6 +305,7 @@ export async function listQuotations(uid: string): Promise<QuotationHeader[]> {
         updatedAtMs: updatedAt?.toMillis?.(),
       };
     });
+    return rows.sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -293,11 +317,10 @@ export async function loadQuotationItems(uid: string, quoteId: string): Promise<
     const q = query(
       collection(db, 'users', uid, 'quotations', quoteId, 'items'),
       where('ownerId', '==', uid),
-      orderBy('sortOrder', 'asc'),
-      limit(100)
+      limit(200)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
+    const rows = snap.docs.map((d) => {
       const data = d.data() as Record<string, unknown>;
       return {
         id: d.id,
@@ -334,6 +357,7 @@ export async function loadQuotationItems(uid: string, quoteId: string): Promise<
         remarks: String(data.remarks ?? ''),
       };
     });
+    return rows.sort((a, b) => a.sortOrder - b.sortOrder);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -496,11 +520,10 @@ export async function listPayments(uid: string, quoteId: string): Promise<Paymen
     const q = query(
       collection(db, 'users', uid, 'quotations', quoteId, 'payments'),
       where('ownerId', '==', uid),
-      orderBy('paymentDate', 'asc'),
-      limit(100)
+      limit(200)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
+    const rows = snap.docs.map((d) => {
       const data = d.data() as Record<string, unknown>;
       const createdAt = data.createdAt as Timestamp | undefined;
       const updatedAt = data.updatedAt as Timestamp | undefined;
@@ -518,6 +541,10 @@ export async function listPayments(uid: string, quoteId: string): Promise<Paymen
         createdAtMs: createdAt?.toMillis?.(),
         updatedAtMs: updatedAt?.toMillis?.(),
       };
+    });
+    return rows.sort((a, b) => {
+      if (a.paymentDate !== b.paymentDate) return a.paymentDate.localeCompare(b.paymentDate);
+      return (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0);
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);

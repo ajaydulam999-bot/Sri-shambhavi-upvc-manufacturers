@@ -16,6 +16,7 @@ import {
   auth,
   deletePaymentAndSyncQuote,
   deleteQuotationAndItems,
+  getReadableFirestoreError,
   listPayments,
   listQuotations,
   loadCompanySettings,
@@ -27,6 +28,17 @@ import {
   updateQuoteInvoiceMeta,
   updateQuotationStatus,
 } from './lib/firebase';
+import {
+  clearActiveDraft,
+  loadActiveDraft,
+  loadLocalArchive,
+  markLocalQuoteSynced,
+  removeLocalQuoteBundle,
+  saveActiveDraft,
+  updateLocalQuoteStatus,
+  upsertLocalQuoteBundle,
+  type LocalSavedQuoteBundle,
+} from './lib/localArchive';
 import {
   DEFAULT_COMPANY_SETTINGS,
   DEFAULT_HARDWARE,
@@ -92,21 +104,31 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
+  const initialDraft = useMemo(() => loadActiveDraft(), []);
   const [settings, setSettings] = useState<CompanySettings>({
     ...DEFAULT_COMPANY_SETTINGS,
     ownerId: 'local',
   });
   const [activeQuote, setActiveQuote] = useState<QuotationHeader>(() =>
+    initialDraft?.quote ??
     createFreshQuote('local', { ...DEFAULT_COMPANY_SETTINGS, ownerId: 'local' })
   );
-  const [items, setItems] = useState<QuotationItem[]>([]);
-  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [items, setItems] = useState<QuotationItem[]>(() => initialDraft?.items ?? []);
+  const [payments, setPayments] = useState<PaymentRecord[]>(() => initialDraft?.payments ?? []);
   const [savedQuotes, setSavedQuotes] = useState<QuotationHeader[]>([]);
-  const [isExistingQuote, setIsExistingQuote] = useState(false);
-  const [previousItemIds, setPreviousItemIds] = useState<string[]>([]);
+  const [localArchive, setLocalArchive] = useState<LocalSavedQuoteBundle[]>(() =>
+    loadLocalArchive()
+  );
+  const [isExistingQuote, setIsExistingQuote] = useState<boolean>(
+    () => initialDraft?.isExistingQuote ?? false
+  );
+  const [previousItemIds, setPreviousItemIds] = useState<string[]>(
+    () => initialDraft?.previousItemIds ?? []
+  );
 
   const [loadingQuotes, setLoadingQuotes] = useState(false);
   const [savingQuote, setSavingQuote] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
   const [savingPayment, setSavingPayment] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
@@ -115,7 +137,7 @@ export default function App() {
     setToast({ text, tone });
     window.setTimeout(() => {
       setToast((prev) => (prev?.text === text ? null : prev));
-    }, 3500);
+    }, 4500);
   }, []);
 
   const refreshCloudData = useCallback(async (uid: string) => {
@@ -154,8 +176,21 @@ export default function App() {
         setSettings((prev) => ({ ...prev, ownerId: uid }));
       }
       setSavedQuotes(remoteQuotes);
-    } catch {
-      showToast('Could not load saved cloud data. Please check your connection.', 'error');
+      // Mark any local backup quote that already exists in cloud as synced
+      const remoteIds = new Set(remoteQuotes.map((q) => q.id));
+      setLocalArchive((prev) => {
+        let changed = false;
+        let next = prev;
+        for (const entry of prev) {
+          if (remoteIds.has(entry.quote.id) && !entry.syncedToCloud) {
+            next = markLocalQuoteSynced(entry.quote.id);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    } catch (err) {
+      showToast(getReadableFirestoreError(err), 'error');
     } finally {
       setLoadingQuotes(false);
     }
@@ -198,10 +233,48 @@ export default function App() {
     ]
   );
 
+  // Automatically persist active working draft on this device so reloads never lose work
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      saveActiveDraft({
+        quote: activeQuote,
+        items,
+        payments,
+        isExistingQuote,
+        previousItemIds,
+        savedAtMs: Date.now(),
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [activeQuote, items, payments, isExistingQuote, previousItemIds]);
+
   const paymentSummary = useMemo(
     () => computePaymentSummary(summary.grandTotal, payments),
     [summary.grandTotal, payments]
   );
+
+  // Merge cloud quotes + any unsynced device-saved quotes so every saved/given quote stays visible
+  const { combinedQuotes, unsyncedIds } = useMemo(() => {
+    const byId = new Map<string, QuotationHeader>();
+    const cloudIds = new Set<string>();
+    for (const q of savedQuotes) {
+      byId.set(q.id, q);
+      cloudIds.add(q.id);
+    }
+    const unsynced = new Set<string>();
+    for (const entry of localArchive) {
+      if (!cloudIds.has(entry.quote.id)) {
+        byId.set(entry.quote.id, entry.quote);
+        unsynced.add(entry.quote.id);
+      } else if (!entry.syncedToCloud) {
+        unsynced.add(entry.quote.id);
+      }
+    }
+    const list = Array.from(byId.values()).sort(
+      (a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0)
+    );
+    return { combinedQuotes: list, unsyncedIds: unsynced };
+  }, [savedQuotes, localArchive]);
 
   const isLocked = activeQuote.status === 'accepted' || activeQuote.status === 'cancelled';
 
@@ -228,6 +301,7 @@ export default function App() {
 
   const handleNewQuote = () => {
     const owner = user?.uid ?? 'local';
+    clearActiveDraft();
     setActiveQuote(createFreshQuote(owner, settings));
     setItems([]);
     setPayments([]);
@@ -263,21 +337,12 @@ export default function App() {
     showToast(`Copied as ${copy.code}.`);
   };
 
-  const handleSaveQuote = async () => {
-    if (!user) {
-      await handleSignIn();
-      return;
-    }
-    if (isLocked) {
-      showToast('Accepted or cancelled quotes are locked. Duplicate to edit.', 'error');
-      return;
-    }
-    setSavingQuote(true);
-    try {
+  const buildPreparedSnapshot = useCallback(
+    (ownerId: string) => {
       const pSum = computePaymentSummary(summary.grandTotal, payments);
       const preparedHeader: QuotationHeader = {
         ...activeQuote,
-        ownerId: user.uid,
+        ownerId,
         customerName: activeQuote.customerName.trim() || 'Valued Customer',
         totalItems: summary.totalItems,
         totalQty: summary.totalQty,
@@ -286,81 +351,217 @@ export default function App() {
         grandTotal: summary.grandTotal,
         paidAmount: pSum.totalIn,
         paidOutAmount: pSum.totalOut,
-        invoiceNumber: activeQuote.invoiceNumber?.trim() || generateInvoiceNumber(activeQuote.quoteNumber),
+        invoiceNumber:
+          activeQuote.invoiceNumber?.trim() || generateInvoiceNumber(activeQuote.quoteNumber),
         invoiceDate: activeQuote.invoiceDate?.trim() || todayISO(),
+        updatedAtMs: Date.now(),
       };
       const preparedItems = items.map((it, idx) => ({
         ...it,
-        ownerId: user.uid,
+        ownerId,
         quoteId: preparedHeader.id,
         sortOrder: idx,
       }));
-
       const preparedPayments = payments.map((p) => ({
         ...p,
-        ownerId: user.uid,
+        ownerId,
         quoteId: preparedHeader.id,
       }));
+      return { preparedHeader, preparedItems, preparedPayments };
+    },
+    [activeQuote, items, payments, summary]
+  );
 
-      await saveQuotationWithItems(
-        user.uid,
+  const persistQuotePermanently = useCallback(
+    async (silentIfNoItems = false, reason?: string) => {
+      if (silentIfNoItems && items.length === 0 && !activeQuote.customerName.trim()) {
+        return;
+      }
+      const ownerId = user?.uid ?? 'local';
+      const { preparedHeader, preparedItems, preparedPayments } = buildPreparedSnapshot(ownerId);
+
+      // Always back up permanently on this device first so nothing is ever lost
+      const nextLocal = upsertLocalQuoteBundle(
         preparedHeader,
         preparedItems,
-        isExistingQuote,
-        previousItemIds,
-        preparedPayments
+        preparedPayments,
+        false
       );
-
+      setLocalArchive(nextLocal);
       setActiveQuote(preparedHeader);
       setItems(preparedItems);
       setPayments(preparedPayments);
-      setIsExistingQuote(true);
-      setPreviousItemIds(preparedItems.map((it) => it.id));
 
+      if (!user) {
+        showToast(
+          reason
+            ? `${reason} — saved on this device. Sign in to sync to cloud.`
+            : `Saved ${preparedHeader.quoteNumber} on this device. Sign in to sync to cloud.`
+        );
+        return;
+      }
+
+      if (isLocked) {
+        if (!reason) {
+          showToast('Accepted or cancelled quotes are locked. Duplicate to edit.', 'error');
+        }
+        return;
+      }
+
+      setSavingQuote(true);
+      try {
+        await saveQuotationWithItems(
+          user.uid,
+          preparedHeader,
+          preparedItems,
+          isExistingQuote,
+          previousItemIds,
+          preparedPayments
+        );
+
+        const syncedArchive = markLocalQuoteSynced(preparedHeader.id);
+        setLocalArchive(syncedArchive);
+        setIsExistingQuote(true);
+        setPreviousItemIds(preparedItems.map((it) => it.id));
+
+        const updatedList = await listQuotations(user.uid);
+        setSavedQuotes(updatedList);
+        showToast(
+          reason
+            ? `${reason} — saved permanently to cloud.`
+            : `Saved ${preparedHeader.quoteNumber} permanently to cloud.`
+        );
+      } catch (err) {
+        showToast(getReadableFirestoreError(err), 'error');
+      } finally {
+        setSavingQuote(false);
+      }
+    },
+    [
+      activeQuote.customerName,
+      buildPreparedSnapshot,
+      isExistingQuote,
+      isLocked,
+      items.length,
+      previousItemIds,
+      showToast,
+      user,
+    ]
+  );
+
+  const handleSaveQuote = async () => {
+    await persistQuotePermanently(false);
+  };
+
+  const handleAutoArchive = (reason: string) => {
+    void persistQuotePermanently(true, reason);
+  };
+
+  const handleSyncAllLocal = async () => {
+    if (!user) {
+      await handleSignIn();
+      return;
+    }
+    const cloudIds = new Set(savedQuotes.map((q) => q.id));
+    const pending = localArchive.filter(
+      (entry) => !cloudIds.has(entry.quote.id) || !entry.syncedToCloud
+    );
+    if (pending.length === 0) {
+      showToast('All quotations are already synced to cloud.');
+      return;
+    }
+    setSyncingAll(true);
+    let syncedCount = 0;
+    try {
+      for (const entry of pending) {
+        const exists = cloudIds.has(entry.quote.id);
+        const qHeader: QuotationHeader = {
+          ...entry.quote,
+          ownerId: user.uid,
+          customerName: entry.quote.customerName.trim() || 'Valued Customer',
+        };
+        const qItems = entry.items.map((it, idx) => ({
+          ...it,
+          ownerId: user.uid,
+          quoteId: qHeader.id,
+          sortOrder: idx,
+        }));
+        const qPayments = entry.payments.map((p) => ({
+          ...p,
+          ownerId: user.uid,
+          quoteId: qHeader.id,
+        }));
+        const existingCloudItemIds = exists
+          ? (await loadQuotationItems(user.uid, qHeader.id)).map((i) => i.id)
+          : [];
+        await saveQuotationWithItems(
+          user.uid,
+          qHeader,
+          qItems,
+          exists,
+          existingCloudItemIds,
+          qPayments
+        );
+        setLocalArchive(markLocalQuoteSynced(qHeader.id));
+        syncedCount += 1;
+      }
       const updatedList = await listQuotations(user.uid);
       setSavedQuotes(updatedList);
-      showToast(`Saved ${preparedHeader.quoteNumber} to cloud.`);
-    } catch {
-      showToast('Could not save quotation. Please check details and try again.', 'error');
+      showToast(`Synced ${syncedCount} ${syncedCount === 1 ? 'quotation' : 'quotations'} to cloud.`);
+    } catch (err) {
+      showToast(getReadableFirestoreError(err), 'error');
     } finally {
-      setSavingQuote(false);
+      setSyncingAll(false);
     }
+  };
+
+  const loadQuoteBundle = async (
+    quote: QuotationHeader,
+    targetTab: ActiveTab
+  ) => {
+    const localMatch = localArchive.find((b) => b.quote.id === quote.id);
+    const isInCloud = savedQuotes.some((q) => q.id === quote.id);
+
+    if (user && isInCloud) {
+      try {
+        const [loadedItems, loadedPayments] = await Promise.all([
+          loadQuotationItems(user.uid, quote.id),
+          listPayments(user.uid, quote.id),
+        ]);
+        setActiveQuote(quote);
+        setItems(loadedItems);
+        setPayments(loadedPayments);
+        setIsExistingQuote(true);
+        setPreviousItemIds(loadedItems.map((it) => it.id));
+        setTab(targetTab);
+        return;
+      } catch (err) {
+        if (!localMatch) {
+          showToast(getReadableFirestoreError(err), 'error');
+          return;
+        }
+      }
+    }
+
+    if (localMatch) {
+      setActiveQuote(localMatch.quote);
+      setItems(localMatch.items);
+      setPayments(localMatch.payments);
+      setIsExistingQuote(isInCloud);
+      setPreviousItemIds(isInCloud ? localMatch.items.map((it) => it.id) : []);
+      setTab(targetTab);
+      return;
+    }
+
+    showToast('Could not load quotation items.', 'error');
   };
 
   const handleOpenQuote = async (quote: QuotationHeader, openPreview: boolean) => {
-    if (!user) return;
-    try {
-      const [loadedItems, loadedPayments] = await Promise.all([
-        loadQuotationItems(user.uid, quote.id),
-        listPayments(user.uid, quote.id),
-      ]);
-      setActiveQuote(quote);
-      setItems(loadedItems);
-      setPayments(loadedPayments);
-      setIsExistingQuote(true);
-      setPreviousItemIds(loadedItems.map((it) => it.id));
-      setTab(openPreview ? 'preview' : 'designer');
-    } catch {
-      showToast('Could not load quotation items.', 'error');
-    }
+    await loadQuoteBundle(quote, openPreview ? 'preview' : 'designer');
   };
 
   const handleOpenInvoiceForQuote = async (quote: QuotationHeader) => {
-    if (!user) return;
-    try {
-      const [loadedItems, loadedPayments] = await Promise.all([
-        loadQuotationItems(user.uid, quote.id),
-        listPayments(user.uid, quote.id),
-      ]);
-      setActiveQuote(quote);
-      setItems(loadedItems);
-      setPayments(loadedPayments);
-      setIsExistingQuote(true);
-      setPreviousItemIds(loadedItems.map((it) => it.id));
-      setTab('invoice');
-    } catch {
-      showToast('Could not load payment ledger.', 'error');
-    }
+    await loadQuoteBundle(quote, 'invoice');
   };
 
   const handleAddPayment = async (payment: PaymentRecord) => {
@@ -392,15 +593,30 @@ export default function App() {
       )
     );
 
+    setLocalArchive(
+      upsertLocalQuoteBundle(
+        {
+          ...activeQuote,
+          paidAmount: nextTotals.totalIn,
+          paidOutAmount: nextTotals.totalOut,
+          invoiceNumber: invNum,
+          invoiceDate: invDate,
+        },
+        items,
+        nextPayments,
+        false
+      )
+    );
+
     if (!user) {
       showToast(
-        `${payment.direction === 'in' ? 'Payment In' : 'Payment Out'} recorded. Sign in to save permanently.`
+        `${payment.direction === 'in' ? 'Payment In' : 'Payment Out'} saved on this device. Sign in to sync.`
       );
       return;
     }
 
     if (!isExistingQuote) {
-      showToast('Recorded for this session. Save Quotation to Cloud to store permanently.');
+      showToast('Payment saved on this device. Tap Save Quote to sync permanently to cloud.');
       return;
     }
 
@@ -412,11 +628,12 @@ export default function App() {
         invoiceNumber: invNum,
         invoiceDate: invDate,
       });
+      setLocalArchive(markLocalQuoteSynced(activeQuote.id));
       showToast(
         `${payment.direction === 'in' ? 'Payment In' : 'Payment Out'} of ${formatINR(payment.amount)} saved. Balance updated.`
       );
-    } catch {
-      showToast('Could not save payment to cloud. Please try again.', 'error');
+    } catch (err) {
+      showToast(getReadableFirestoreError(err), 'error');
     } finally {
       setSavingPayment(false);
     }
@@ -442,6 +659,19 @@ export default function App() {
       )
     );
 
+    setLocalArchive(
+      upsertLocalQuoteBundle(
+        {
+          ...activeQuote,
+          paidAmount: nextTotals.totalIn,
+          paidOutAmount: nextTotals.totalOut,
+        },
+        items,
+        nextPayments,
+        false
+      )
+    );
+
     if (user && isExistingQuote) {
       setSavingPayment(true);
       try {
@@ -451,9 +681,10 @@ export default function App() {
           invoiceNumber: invNum,
           invoiceDate: invDate,
         });
+        setLocalArchive(markLocalQuoteSynced(activeQuote.id));
         showToast('Payment deleted. Balance updated automatically.');
-      } catch {
-        showToast('Could not delete payment from cloud.', 'error');
+      } catch (err) {
+        showToast(getReadableFirestoreError(err), 'error');
       } finally {
         setSavingPayment(false);
       }
@@ -473,9 +704,13 @@ export default function App() {
   };
 
   const handleDuplicateQuote = async (quote: QuotationHeader) => {
-    if (!user) return;
+    const localMatch = localArchive.find((b) => b.quote.id === quote.id);
+    const isInCloud = savedQuotes.some((q) => q.id === quote.id);
     try {
-      const loadedItems = await loadQuotationItems(user.uid, quote.id);
+      const loadedItems =
+        user && isInCloud
+          ? await loadQuotationItems(user.uid, quote.id)
+          : localMatch?.items ?? [];
       const newQuoteId = makeSafeId('qt');
       const newQuote: QuotationHeader = {
         ...quote,
@@ -501,42 +736,53 @@ export default function App() {
       setPreviousItemIds([]);
       setTab('designer');
       showToast('Duplicated as a new draft. Save when ready.');
-    } catch {
-      showToast('Could not duplicate quotation.', 'error');
+    } catch (err) {
+      showToast(getReadableFirestoreError(err), 'error');
     }
   };
 
   const handleStatusChange = async (quoteId: string, nextStatus: QuoteStatus) => {
-    if (!user) return;
-    try {
-      await updateQuotationStatus(user.uid, quoteId, nextStatus);
-      setSavedQuotes((prev) =>
-        prev.map((q) => (q.id === quoteId ? { ...q, status: nextStatus } : q))
-      );
-      if (activeQuote.id === quoteId) {
-        setActiveQuote((prev) => ({ ...prev, status: nextStatus }));
+    setLocalArchive(updateLocalQuoteStatus(quoteId, nextStatus));
+    setSavedQuotes((prev) =>
+      prev.map((q) => (q.id === quoteId ? { ...q, status: nextStatus } : q))
+    );
+    if (activeQuote.id === quoteId) {
+      setActiveQuote((prev) => ({ ...prev, status: nextStatus }));
+    }
+    const isInCloud = savedQuotes.some((q) => q.id === quoteId);
+    if (user && isInCloud) {
+      try {
+        await updateQuotationStatus(user.uid, quoteId, nextStatus);
+        showToast(`Status updated to ${nextStatus}.`);
+      } catch (err) {
+        showToast(getReadableFirestoreError(err), 'error');
       }
-      showToast(`Status updated to ${nextStatus}.`);
-    } catch {
-      showToast('Could not update status.', 'error');
+    } else {
+      showToast(`Status updated to ${nextStatus} on this device.`);
     }
   };
 
   const handleDeleteQuote = async (quoteId: string) => {
-    if (!user) return;
-    try {
-      await deleteQuotationAndItems(user.uid, quoteId);
-      setSavedQuotes((prev) => prev.filter((q) => q.id !== quoteId));
-      if (activeQuote.id === quoteId) {
-        setActiveQuote(createFreshQuote(user.uid, settings));
-        setItems([]);
-        setPayments([]);
-        setIsExistingQuote(false);
-        setPreviousItemIds([]);
+    setLocalArchive(removeLocalQuoteBundle(quoteId));
+    setSavedQuotes((prev) => prev.filter((q) => q.id !== quoteId));
+    const isInCloud = savedQuotes.some((q) => q.id === quoteId);
+    if (activeQuote.id === quoteId) {
+      clearActiveDraft();
+      setActiveQuote(createFreshQuote(user?.uid ?? 'local', settings));
+      setItems([]);
+      setPayments([]);
+      setIsExistingQuote(false);
+      setPreviousItemIds([]);
+    }
+    if (user && isInCloud) {
+      try {
+        await deleteQuotationAndItems(user.uid, quoteId);
+        showToast('Quotation deleted.');
+      } catch (err) {
+        showToast(getReadableFirestoreError(err), 'error');
       }
+    } else {
       showToast('Quotation deleted.');
-    } catch {
-      showToast('Could not delete quotation.', 'error');
     }
   };
 
@@ -696,7 +942,15 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={savingQuote || isLocked}
+                  onClick={() => void handleSaveQuote()}
+                  className="px-4 py-2.5 text-xs font-semibold text-[#003371] border border-[#003371]/35 bg-[#F0F4F9] rounded-md hover:bg-[#E2EAF4] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {savingQuote ? 'Saving...' : 'Save Quote'}
+                </button>
                 <button
                   type="button"
                   onClick={handleNewQuote}
@@ -758,6 +1012,7 @@ export default function App() {
             saving={savingQuote}
             onUpdateHeader={(patch) => setActiveQuote((prev) => ({ ...prev, ...patch }))}
             onSaveQuote={handleSaveQuote}
+            onAutoArchive={handleAutoArchive}
             onSignIn={handleSignIn}
             onOpenInvoice={() => setTab('invoice')}
           />
@@ -776,16 +1031,20 @@ export default function App() {
             onAddPayment={handleAddPayment}
             onDeletePayment={handleDeletePayment}
             onSaveQuoteFirst={handleSaveQuote}
+            onAutoArchive={handleAutoArchive}
           />
         )}
 
         {tab === 'saved' && (
           <SavedQuotesView
-            quotes={savedQuotes}
+            quotes={combinedQuotes}
+            unsyncedIds={unsyncedIds}
+            syncingAll={syncingAll}
             loading={loadingQuotes}
             isSignedIn={Boolean(user)}
             activeQuoteId={activeQuote.id}
             onSignIn={handleSignIn}
+            onSyncAllLocal={handleSyncAllLocal}
             onNewQuote={handleNewQuote}
             onOpenQuote={handleOpenQuote}
             onOpenInvoice={handleOpenInvoiceForQuote}

@@ -32,6 +32,7 @@ interface QuotationPreviewProps {
   saving: boolean;
   onUpdateHeader: (patch: Partial<QuotationHeader>) => void;
   onSaveQuote: () => void;
+  onAutoArchive?: (reason: string) => void;
   onSignIn: () => void;
   onOpenInvoice: () => void;
 }
@@ -46,6 +47,7 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
   saving,
   onUpdateHeader,
   onSaveQuote,
+  onAutoArchive,
   onSignIn,
   onOpenInvoice,
 }) => {
@@ -162,7 +164,8 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
         includeHardwarePage: showHardwareSheet,
         svgContainer: svgContainerRef.current,
       });
-      setPdfNotice({ text: `Downloaded ${filename}` });
+      setPdfNotice({ text: `Downloaded ${filename} and saved to archive.` });
+      onAutoArchive?.('Quotation PDF downloaded');
       window.setTimeout(() => setPdfNotice(null), 4000);
     } catch (err) {
       const msg = err instanceof Error && err.message ? err.message : '';
@@ -263,6 +266,7 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
               href={waHref}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => onAutoArchive?.('Sent via WhatsApp')}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#15803D] rounded-lg hover:bg-[#166534] transition-colors whitespace-nowrap shrink-0"
             >
               <MessageCircle className="w-3.5 h-3.5" />

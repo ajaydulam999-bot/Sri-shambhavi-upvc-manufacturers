@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, FilePlus2, Search, Trash2 } from 'lucide-react';
+import { CloudUpload, Copy, FilePlus2, Search, Trash2 } from 'lucide-react';
 import { formatINR, type QuotationHeader, type QuoteStatus } from '../types';
 import { BrandLogo } from './BrandLogo';
 
 interface SavedQuotesViewProps {
   quotes: QuotationHeader[];
+  unsyncedIds: Set<string>;
+  syncingAll: boolean;
   loading: boolean;
   isSignedIn: boolean;
   activeQuoteId: string;
   onSignIn: () => void;
+  onSyncAllLocal: () => void;
   onNewQuote: () => void;
   onOpenQuote: (quote: QuotationHeader, openPreview: boolean) => void;
   onOpenInvoice: (quote: QuotationHeader) => void;
@@ -35,10 +38,13 @@ const STATUS_COLORS: Record<QuoteStatus, string> = {
 
 export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
   quotes,
+  unsyncedIds,
+  syncingAll,
   loading,
   isSignedIn,
   activeQuoteId,
   onSignIn,
+  onSyncAllLocal,
   onNewQuote,
   onOpenQuote,
   onOpenInvoice,
@@ -65,7 +71,7 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
     });
   }, [quotes, search, statusFilter]);
 
-  if (!isSignedIn) {
+  if (!isSignedIn && quotes.length === 0) {
     return (
       <div className="bg-white border border-slate-200 rounded-md overflow-hidden max-w-lg mx-auto my-8 mnc-sheet-shadow">
         <div className="mnc-rule" />
@@ -77,7 +83,7 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
             Cloud Quotation Archive
           </h2>
           <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-            Sign in with Google to save customer quotations, access them on your phone or computer, and keep your complete project history organized.
+            Sign in with Google (<strong>srishambhaviupvc@gmail.com</strong>) to save customer quotations permanently across all phones and computers. Quotations you create or download are also backed up on this device automatically.
           </p>
           <button
             type="button"
@@ -91,8 +97,45 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
     );
   }
 
+  const unsyncedCount = quotes.filter((q) => unsyncedIds.has(q.id)).length;
+
   return (
     <div className="space-y-4">
+      {(!isSignedIn || unsyncedCount > 0) && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs text-amber-900">
+            {!isSignedIn ? (
+              <>
+                Showing quotations saved on <strong>this device</strong>. Sign in with{' '}
+                <strong>srishambhaviupvc@gmail.com</strong> to back them up to the cloud and share with your partner.
+              </>
+            ) : (
+              <>
+                <strong>{unsyncedCount}</strong> {unsyncedCount === 1 ? 'quotation is' : 'quotations are'} saved on this device and not yet synced to the cloud.
+              </>
+            )}
+          </p>
+          {isSignedIn ? (
+            <button
+              type="button"
+              disabled={syncingAll}
+              onClick={onSyncAllLocal}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#003371] rounded-md hover:bg-[#002657] disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <CloudUpload className="w-3.5 h-3.5" />
+              {syncingAll ? 'Syncing...' : `Sync All to Cloud (${unsyncedCount})`}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#003371] rounded-md hover:bg-[#002657] whitespace-nowrap shrink-0"
+            >
+              Sign In to Sync
+            </button>
+          )}
+        </div>
+      )}
       <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
           <div className="relative flex-1 max-w-xs">
@@ -194,8 +237,13 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
                       }`}
                     >
                       <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-900">
-                          {q.customerName || 'Valued Customer'}
+                        <div className="font-semibold text-slate-900 flex items-center gap-2">
+                          <span>{q.customerName || 'Valued Customer'}</span>
+                          {unsyncedIds.has(q.id) && (
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
+                              Device Only
+                            </span>
+                          )}
                         </div>
                         <div className="text-slate-500 mt-0.5 font-mono">
                           {q.quoteNumber}
