@@ -687,6 +687,257 @@ export const WindowDesignSVG: React.FC<WindowDesignProps> = ({
         });
       }
 
+      case 'french-sliding-door-3': {
+        const panelW = (innerW + overlap * 2) / 3;
+        const barColor = strokeMain;
+        const renderFrenchBars = (px: number, py: number, pw: number, ph: number) => {
+          const insetX = px + sashT;
+          const insetY = py + sashT;
+          const insetW = Math.max(4, pw - sashT * 2);
+          const insetH = Math.max(8, ph - sashT * 2);
+          return (
+            <g stroke={barColor} strokeWidth={compact ? 0.5 : 0.85} opacity={0.55} pointerEvents="none">
+              <line x1={insetX} y1={insetY + insetH * 0.34} x2={insetX + insetW} y2={insetY + insetH * 0.34} />
+              <line x1={insetX} y1={insetY + insetH * 0.68} x2={insetX + insetW} y2={insetY + insetH * 0.68} />
+            </g>
+          );
+        };
+        const p0x = innerX;
+        const p1x = innerX + panelW - overlap;
+        const p2x = innerX + (panelW - overlap) * 2;
+        return (
+          <g>
+            {renderSash(p0x, mainY, panelW, mainH, {
+              arrow: 'right',
+              handle: 'left',
+              label: 'SL',
+            })}
+            {renderFrenchBars(p0x, mainY, panelW, mainH)}
+            {renderSash(p1x, mainY, panelW, mainH, {
+              arrow: 'both',
+              mesh: hasMesh,
+              label: hasMesh ? 'MESH' : 'SL',
+            })}
+            {!hasMesh && renderFrenchBars(p1x, mainY, panelW, mainH)}
+            {renderSash(p2x, mainY, panelW, mainH, {
+              arrow: 'left',
+              handle: 'right',
+              label: 'SL',
+            })}
+            {renderFrenchBars(p2x, mainY, panelW, mainH)}
+            {/* Bottom heavy threshold track */}
+            <rect
+              x={innerX}
+              y={mainY + mainH - (compact ? 1.5 : 3.2)}
+              width={innerW}
+              height={compact ? 1.5 : 3.2}
+              fill={frame.accent}
+              stroke={strokeMain}
+              strokeWidth={compact ? 0.4 : 0.7}
+            />
+          </g>
+        );
+      }
+
+      case 'french-sliding-door-4': {
+        const panelW = (innerW + overlap * 3) / 4;
+        const barColor = strokeMain;
+        const renderFrenchBars = (px: number, py: number, pw: number, ph: number) => {
+          const insetX = px + sashT;
+          const insetY = py + sashT;
+          const insetW = Math.max(4, pw - sashT * 2);
+          const insetH = Math.max(8, ph - sashT * 2);
+          return (
+            <g stroke={barColor} strokeWidth={compact ? 0.45 : 0.8} opacity={0.55} pointerEvents="none">
+              <line x1={insetX} y1={insetY + insetH * 0.34} x2={insetX + insetW} y2={insetY + insetH * 0.34} />
+              <line x1={insetX} y1={insetY + insetH * 0.68} x2={insetX + insetW} y2={insetY + insetH * 0.68} />
+            </g>
+          );
+        };
+        const p0x = innerX;
+        const p1x = innerX + panelW - overlap;
+        const p2x = innerX + (panelW - overlap) * 2;
+        const p3x = innerX + (panelW - overlap) * 3;
+        return (
+          <g>
+            {renderSash(p0x, mainY, panelW, mainH, {
+              arrow: null,
+              label: 'FX',
+            })}
+            {renderFrenchBars(p0x, mainY, panelW, mainH)}
+            {renderSash(p1x, mainY, panelW, mainH, {
+              arrow: 'left',
+              handle: 'right',
+              label: 'SL',
+            })}
+            {renderFrenchBars(p1x, mainY, panelW, mainH)}
+            {renderSash(p2x, mainY, panelW, mainH, {
+              arrow: 'right',
+              handle: 'left',
+              label: 'SL',
+            })}
+            {renderFrenchBars(p2x, mainY, panelW, mainH)}
+            {renderSash(p3x, mainY, panelW, mainH, {
+              arrow: null,
+              mesh: hasMesh,
+              label: hasMesh ? 'MESH' : 'FX',
+            })}
+            {!hasMesh && renderFrenchBars(p3x, mainY, panelW, mainH)}
+            {/* Center meeting interlock line */}
+            <line
+              x1={innerX + innerW / 2}
+              y1={mainY}
+              x2={innerX + innerW / 2}
+              y2={mainY + mainH}
+              stroke={strokeMain}
+              strokeWidth={compact ? 1 : 2}
+            />
+            {/* Bottom heavy threshold track */}
+            <rect
+              x={innerX}
+              y={mainY + mainH - (compact ? 1.5 : 3.2)}
+              width={innerW}
+              height={compact ? 1.5 : 3.2}
+              fill={frame.accent}
+              stroke={strokeMain}
+              strokeWidth={compact ? 0.4 : 0.7}
+            />
+          </g>
+        );
+      }
+
+      case 'casement-double-door': {
+        const panelW = (innerW - mullionT) / 2;
+        const kickH = mainH * 0.23;
+        const renderDoorLeaf = (lx: number, hinge: 'left' | 'right', handleSide: 'left' | 'right') => (
+          <g>
+            <rect
+              x={lx}
+              y={mainY}
+              width={panelW}
+              height={mainH}
+              fill={frame.swatch}
+              stroke={strokeMain}
+              strokeWidth={compact ? 0.7 : 1.1}
+            />
+            {frame.isWood && (
+              <rect x={lx} y={mainY} width={panelW} height={mainH} fill={`url(#${woodPatId})`} opacity={0.35} />
+            )}
+            {renderGlassPane(lx + sashT, mainY + sashT, panelW - sashT * 2, mainH - kickH - sashT * 1.5, {
+              hinge,
+              mesh: hasMesh,
+              label: 'DOOR',
+            })}
+            <rect
+              x={lx + sashT}
+              y={mainY + mainH - kickH}
+              width={panelW - sashT * 2}
+              height={kickH - sashT}
+              fill={frame.accent}
+              stroke={strokeMain}
+              strokeWidth={compact ? 0.5 : 0.9}
+            />
+            {/* Paired lever handle near center meeting stile */}
+            <rect
+              x={handleSide === 'right' ? lx + panelW - sashT * 0.88 - (compact ? 2 : 6) : lx + sashT * 0.25}
+              y={mainY + mainH * 0.52}
+              width={compact ? 4 : 10}
+              height={compact ? 2 : 3.8}
+              rx={1}
+              fill={isLightFrame ? '#0F172A' : '#E2E8F0'}
+            />
+          </g>
+        );
+        return (
+          <g>
+            {renderDoorLeaf(innerX, 'left', 'right')}
+            <rect
+              x={innerX + panelW}
+              y={mainY}
+              width={mullionT}
+              height={mainH}
+              fill={frame.swatch}
+              stroke={strokeMain}
+              strokeWidth={compact ? 0.6 : 1}
+            />
+            {renderDoorLeaf(innerX + panelW + mullionT, 'right', 'left')}
+          </g>
+        );
+      }
+
+      case 'bi-fold-door': {
+        const panels = 4;
+        const gap = compact ? 0.8 : 1.6;
+        const panelW = (innerW - gap * (panels - 1)) / panels;
+        const foldLineStroke = isLightFrame ? '#1E3A8A' : '#E2E8F0';
+        const renderFoldPair = (startIdx: number, peakDir: 'up' | 'down') => {
+          const x1 = innerX + startIdx * (panelW + gap);
+          const x2 = x1 + panelW + gap;
+          const xMid = x1 + panelW + gap / 2;
+          const xEnd = x2 + panelW;
+          const yTop = mainY + sashT + (compact ? 2 : 4);
+          const yBot = mainY + mainH - sashT - (compact ? 2 : 4);
+          const yApex = peakDir === 'up' ? yTop : yBot;
+          const yBase = peakDir === 'up' ? yBot : yTop;
+          return (
+            <polyline
+              points={`${x1 + sashT},${yBase} ${xMid},${yApex} ${xEnd - sashT},${yBase}`}
+              fill="none"
+              stroke={foldLineStroke}
+              strokeWidth={compact ? 0.65 : 1.15}
+              strokeDasharray={compact ? '2 1.8' : '4 3'}
+              opacity={0.78}
+              pointerEvents="none"
+            />
+          );
+        };
+        return (
+          <g>
+            {Array.from({ length: panels }).map((_, i) => {
+              const px = innerX + i * (panelW + gap);
+              return (
+                <g key={i}>
+                  {renderSash(px, mainY, panelW, mainH, {
+                    arrow: null,
+                    handle: i === 1 ? 'right' : i === 2 ? 'left' : null,
+                    label: compact ? undefined : `F${i + 1}`,
+                  })}
+                  {/* Folding pivot knuckles on alternating seams */}
+                  {!compact && (i === 1 || i === 3) && (
+                    <>
+                      <rect x={px - gap * 0.9} y={mainY + mainH * 0.22} width={gap * 1.8 + 1.5} height={5} rx={1} fill="#475569" />
+                      <rect x={px - gap * 0.9} y={mainY + mainH * 0.78} width={gap * 1.8 + 1.5} height={5} rx={1} fill="#475569" />
+                    </>
+                  )}
+                </g>
+              );
+            })}
+            {/* Bi-parting concertina fold chevrons (2 left, 2 right) */}
+            {renderFoldPair(0, 'up')}
+            {renderFoldPair(2, 'up')}
+            {/* Top & bottom heavy guide rails */}
+            <rect
+              x={innerX}
+              y={mainY}
+              width={innerW}
+              height={compact ? 1.4 : 2.8}
+              fill={frame.accent}
+              stroke={strokeMain}
+              strokeWidth={compact ? 0.35 : 0.6}
+            />
+            <rect
+              x={innerX}
+              y={mainY + mainH - (compact ? 1.6 : 3.2)}
+              width={innerW}
+              height={compact ? 1.6 : 3.2}
+              fill={frame.accent}
+              stroke={strokeMain}
+              strokeWidth={compact ? 0.35 : 0.6}
+            />
+          </g>
+        );
+      }
+
       case 'top-hung': {
         return renderSash(innerX, mainY, innerW, mainH, {
           hinge: 'top',

@@ -2,7 +2,12 @@ export type DisplayUnit = 'ft' | 'mm' | 'in';
 
 export type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'cancelled';
 
-export type ProfileSeries = '60-series' | '80-series' | '95-series' | '112-series';
+export type ProfileSeries =
+  | '60-series'
+  | '80-series'
+  | '95-series'
+  | '112-series'
+  | 'villa-series';
 
 export type WindowType =
   | 'sliding-2'
@@ -16,7 +21,11 @@ export type WindowType =
   | 'sliding-fixed-bottom'
   | 'sliding-fixed-top'
   | 'french-door'
+  | 'french-sliding-door-3'
+  | 'french-sliding-door-4'
   | 'casement-door'
+  | 'casement-double-door'
+  | 'bi-fold-door'
   | 'louver-partition';
 
 export type FrameColor =
@@ -225,12 +234,21 @@ export const PROFILE_SERIES: ProfileSeriesMeta[] = [
   },
   {
     id: '112-series',
-    label: '112 Series (Ultra Heavy Villa)',
+    label: '112 Series (Ultra Heavy)',
     shortLabel: '112 Series',
     frameDepthMm: 112,
     tracksLabel: '3-Track / Lift & Slide',
-    bestFor: 'Grand villa openings, wide patio doors, and maximum structural wind resistance',
+    bestFor: 'Wide patio doors, high-rise towers, and maximum wind-load resistance',
     frameScale: 1.62,
+  },
+  {
+    id: 'villa-series',
+    label: 'Villa Series (Grand Architectural)',
+    shortLabel: 'Villa Series',
+    frameDepthMm: 120,
+    tracksLabel: 'Multi-Track / French & Bi-Fold',
+    bestFor: 'Luxury villas, French sliding doors, casement double doors, and wide bi-fold openings',
+    frameScale: 1.72,
   },
 ];
 
@@ -386,6 +404,28 @@ export const WINDOW_TYPES: WindowTypeMeta[] = [
     description: 'Full-height balcony patio sliding door',
   },
   {
+    id: 'french-sliding-door-3',
+    label: 'French Sliding Door (3-Panel)',
+    shortLabel: 'French 3-Panel',
+    category: 'Doors',
+    defaultWidthMm: 2400,
+    defaultHeightMm: 2100,
+    supportsMesh: true,
+    supportsExhaust: false,
+    description: '3-panel full-height French patio sliding door with smooth multi-track glide',
+  },
+  {
+    id: 'french-sliding-door-4',
+    label: 'French Sliding Door (4-Panel)',
+    shortLabel: 'French 4-Panel',
+    category: 'Doors',
+    defaultWidthMm: 3000,
+    defaultHeightMm: 2100,
+    supportsMesh: true,
+    supportsExhaust: false,
+    description: '4-panel wide center-meeting French sliding door for balconies & villas',
+  },
+  {
     id: 'casement-door',
     label: 'uPVC Casement Door',
     shortLabel: 'Casement Door',
@@ -395,6 +435,28 @@ export const WINDOW_TYPES: WindowTypeMeta[] = [
     supportsMesh: true,
     supportsExhaust: false,
     description: 'Hinged main, balcony, or utility room door',
+  },
+  {
+    id: 'casement-double-door',
+    label: 'Casement Double Door',
+    shortLabel: 'Double Door',
+    category: 'Doors',
+    defaultWidthMm: 1500,
+    defaultHeightMm: 2100,
+    supportsMesh: true,
+    supportsExhaust: false,
+    description: 'Twin hinged uPVC casement door shutters with multi-point locking',
+  },
+  {
+    id: 'bi-fold-door',
+    label: 'Bi-Fold Door',
+    shortLabel: 'Bi-Fold Door',
+    category: 'Doors',
+    defaultWidthMm: 2700,
+    defaultHeightMm: 2100,
+    supportsMesh: false,
+    supportsExhaust: false,
+    description: 'Multi-panel folding concertina door opening wide for patios & gardens',
   },
   {
     id: 'louver-partition',
@@ -471,7 +533,7 @@ export const DEFAULT_HARDWARE: HardwareSpecs = {
 // All prices intentionally start at 0 so the business sets exact rates per quote or in Rate Card.
 export const DEFAULT_COMPANY_SETTINGS: Omit<CompanySettings, 'ownerId'> = {
   companyName: 'Sri Shambhavi UPVC Manufacturers',
-  tagline: 'Custom uPVC Windows, Doors & Modular Partitions (60 / 80 / 95 / 112 Series)',
+  tagline: 'Custom uPVC Windows, Doors & Villa Series (60 / 80 / 95 / 112 / Villa)',
   address: 'H.No. 5-1-3/37, Venkat Reddy Colony, Boduppal, Hyderabad, Telangana - 500092',
   phone: '',
   email: 'srishambhaviupvc@gmail.com',
@@ -506,6 +568,7 @@ export const DEFAULT_COMPANY_SETTINGS: Omit<CompanySettings, 'ownerId'> = {
     '80-series': 0,
     '95-series': 0,
     '112-series': 0,
+    'villa-series': 0,
   },
   glassUpgrades: {
     'clear-5mm': 0,

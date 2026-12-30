@@ -1664,7 +1664,7 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-200 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 pt-3 border-t border-slate-200 text-xs">
               {PROFILE_SERIES.filter((ps) =>
                 items.some((it) => (it.profileSeries || '80-series') === ps.id)
               ).map((ps) => (

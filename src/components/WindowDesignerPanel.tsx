@@ -600,12 +600,12 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
               </datalist>
             </div>
 
-            {/* Profile Series Selector (60 / 80 / 95 / 112 Series) */}
+            {/* Profile Series Selector (60 / 80 / 95 / 112 / Villa Series) */}
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 uPVC Profile Series
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
                 {PROFILE_SERIES.map((ps) => {
                   const active = draft.profileSeries === ps.id;
                   const addon = settings.seriesAddons?.[ps.id] ?? 0;

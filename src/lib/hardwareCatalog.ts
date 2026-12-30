@@ -121,10 +121,15 @@ export function getRecommendedHardwareSpec(windowType: string): string {
     case 'sliding-fixed-top':
       return 'Touch Lock · SS 304 Double Rollers';
     case 'french-door':
+    case 'french-sliding-door-3':
+    case 'french-sliding-door-4':
       return 'D-Type Balcony Handle · SS 304 Double Rollers';
+    case 'bi-fold-door':
+      return 'Multi-Point Espagnolette Lock · D-Type Balcony Handle · 3D Hinges & Friction Stay · SS 304 Double Rollers';
     case 'casement-1':
     case 'casement-2':
     case 'casement-door':
+    case 'casement-double-door':
       return 'Multi-Point Espagnolette Lock · Pop-Up Lever Handle · 3D Hinges & Friction Stay';
     case 'top-hung':
       return '3D Hinges & Friction Stay';

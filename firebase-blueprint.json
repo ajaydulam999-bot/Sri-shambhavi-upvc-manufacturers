@@ -118,13 +118,14 @@
           "enum": [
             "sliding-2", "sliding-2-5", "sliding-3", "sliding-4", "casement-2", "casement-1",
             "fixed", "top-hung", "sliding-fixed-bottom", "sliding-fixed-top",
-            "french-door", "casement-door", "louver-partition"
+            "french-door", "french-sliding-door-3", "french-sliding-door-4",
+            "casement-door", "casement-double-door", "bi-fold-door", "louver-partition"
           ]
         },
         "profileBrand": { "type": "string", "maxLength": 80 },
         "profileSeries": {
           "type": "string",
-          "enum": ["60-series", "80-series", "95-series", "112-series"]
+          "enum": ["60-series", "80-series", "95-series", "112-series", "villa-series"]
         },
         "widthMm": { "type": "number" },
         "heightMm": { "type": "number" },

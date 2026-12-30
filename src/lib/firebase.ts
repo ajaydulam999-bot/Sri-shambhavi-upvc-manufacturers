@@ -229,6 +229,7 @@ export async function saveCompanySettings(uid: string, settings: CompanySettings
       '80-series': clampNumber(settings.seriesAddons?.['80-series'] ?? 0, 0, 10000),
       '95-series': clampNumber(settings.seriesAddons?.['95-series'] ?? 0, 0, 10000),
       '112-series': clampNumber(settings.seriesAddons?.['112-series'] ?? 0, 0, 10000),
+      'villa-series': clampNumber(settings.seriesAddons?.['villa-series'] ?? 0, 0, 10000),
     },
     glassUpgrades: {
       'clear-5mm': clampNumber(settings.glassUpgrades['clear-5mm'], 0, 10000),

@@ -350,7 +350,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div>
           <h3 className="text-xs font-semibold text-slate-700 mb-2">Profile Series Add-on (₹ / sq.ft)</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             {PROFILE_SERIES.map((ps) => (
               <div key={ps.id}>
                 <label className="block text-xs text-slate-600 mb-1">

@@ -186,12 +186,12 @@ export const HardwareQualityView: React.FC<HardwareQualityViewProps> = ({
             </div>
           </header>
 
-          {/* 60 / 80 / 95 / 112 Series Comparison */}
+          {/* 60 / 80 / 95 / 112 / Villa Series Comparison */}
           <section className="space-y-3">
             <h3 className="text-sm font-bold text-[#003371]">
-              01. uPVC Profile Series (60 / 80 / 95 / 112)
+              01. uPVC Profile Series (60 / 80 / 95 / 112 / Villa)
             </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-slate-200 rounded-md bg-[#F7F9FC] divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 border border-slate-200 rounded-md bg-[#F7F9FC] divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
               {PROFILE_SERIES.map((ps) => (
                 <div key={ps.id} className="p-4 space-y-1.5">
                   <div className="flex items-baseline justify-between gap-2">
