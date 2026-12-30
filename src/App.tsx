@@ -4,6 +4,8 @@ import { LogOut } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
 import { HardwareQualityView } from './components/HardwareQualityView';
 import { InvoicePaymentsView } from './components/InvoicePaymentsView';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { QuotationPreview } from './components/QuotationPreview';
 import { SavedQuotesView } from './components/SavedQuotesView';
 import { SettingsView } from './components/SettingsView';
@@ -602,8 +604,9 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
+          {/* Zone 3: Install App + Primary Auth Action */}
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
             {authReady && user ? (
               <button
                 type="button"
@@ -848,6 +851,9 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {/* Offline Connectivity Banner */}
+      <OfflineIndicator />
 
       {/* Quiet Toast Feedback */}
       {toast && (

@@ -68,7 +68,7 @@ export const InvoicePaymentsView: React.FC<InvoicePaymentsViewProps> = ({
   const [note, setNote] = useState<string>('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
-  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
+  const [pdfNotice, setPdfNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const invoiceNumber = quote.invoiceNumber?.trim() || generateInvoiceNumber(quote.quoteNumber);
   const invoiceDate = quote.invoiceDate?.trim() || todayISO();
@@ -167,10 +167,14 @@ export const InvoicePaymentsView: React.FC<InvoicePaymentsViewProps> = ({
         payments,
         settings,
       });
-      setPdfNotice(`Downloaded ${filename}`);
+      setPdfNotice({ text: `Downloaded ${filename}` });
       window.setTimeout(() => setPdfNotice(null), 4000);
-    } catch {
-      setPdfNotice('Could not generate Invoice PDF. Please try Print as a backup.');
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : '';
+      setPdfNotice({
+        text: `Could not generate Invoice PDF${msg ? ` (${msg})` : ''}. Please tap Print and choose "Save as PDF".`,
+        isError: true,
+      });
     } finally {
       setDownloadingPdf(false);
     }
@@ -667,8 +671,14 @@ export const InvoicePaymentsView: React.FC<InvoicePaymentsViewProps> = ({
       </div>
 
       {pdfNotice && (
-        <div className="no-print max-w-[980px] mx-auto px-3 py-2 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md">
-          {pdfNotice}
+        <div
+          className={`no-print max-w-[980px] mx-auto px-3 py-2 text-xs font-medium rounded-md border ${
+            pdfNotice.isError
+              ? 'text-red-800 bg-red-50 border-red-200'
+              : 'text-emerald-800 bg-emerald-50 border-emerald-200'
+          }`}
+        >
+          {pdfNotice.text}
         </div>
       )}
 

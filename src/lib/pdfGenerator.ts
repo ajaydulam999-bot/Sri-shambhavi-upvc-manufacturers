@@ -83,6 +83,28 @@ async function loadCroppedLogoDataUrl(): Promise<string | null> {
   }
 }
 
+function savePdfDocument(doc: jsPDF, filename: string): void {
+  const safeName = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
+  const pdfBlob = new Blob([doc.output('arraybuffer')], { type: 'application/pdf' });
+  const blobUrl = URL.createObjectURL(pdfBlob);
+  try {
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = safeName;
+    link.rel = 'noopener noreferrer';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    window.setTimeout(() => {
+      link.remove();
+      URL.revokeObjectURL(blobUrl);
+    }, 60000);
+  } catch {
+    URL.revokeObjectURL(blobUrl);
+    doc.save(safeName);
+  }
+}
+
 async function svgElementToPngDataUrl(
   svgEl: SVGSVGElement | null
 ): Promise<{ dataUrl: string; aspect: number } | null> {
@@ -234,7 +256,14 @@ export async function downloadQuotationPdf({
     const logoH = 20;
     const logoW = logoH * logoAspect;
     if (logoDataUrl) {
-      doc.addImage(logoDataUrl, 'PNG', margin, headerTop, logoW, logoH);
+      try {
+        doc.addImage(logoDataUrl, 'PNG', margin, headerTop, logoW, logoH);
+      } catch {
+        doc.setFont('times', 'bold');
+        doc.setFontSize(14);
+        doc.setTextColor(...brandNavy);
+        doc.text(cleanPdfText(settings.companyName), margin, headerTop + 10);
+      }
     } else {
       doc.setFont('times', 'bold');
       doc.setFontSize(14);
@@ -498,7 +527,11 @@ export async function downloadQuotationPdf({
       }
       const dx = margin + (leftColW - dw) / 2;
       const dy = bodyTop + 3 + (availH - dh) / 2;
-      doc.addImage(imgObj.dataUrl, 'PNG', dx, dy, dw, dh);
+      try {
+        doc.addImage(imgObj.dataUrl, 'PNG', dx, dy, dw, dh);
+      } catch {
+        // Skip broken elevation image so the PDF still downloads cleanly
+      }
     }
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);
@@ -989,7 +1022,7 @@ export async function downloadQuotationPdf({
   }
 
   const safeFile = `Quotation-${quote.quoteNumber.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
-  doc.save(safeFile);
+  savePdfDocument(doc, safeFile);
   return safeFile;
 }
 
@@ -1048,8 +1081,12 @@ export async function downloadInvoicePdf({
     const logoW = logoH * logoAspect;
     let textX = margin;
     if (logoDataUrl) {
-      doc.addImage(logoDataUrl, 'PNG', margin, topY, logoW, logoH);
-      textX = margin + logoW + 4;
+      try {
+        doc.addImage(logoDataUrl, 'PNG', margin, topY, logoW, logoH);
+        textX = margin + logoW + 4;
+      } catch {
+        textX = margin;
+      }
     }
 
     doc.setFont('helvetica', 'bold');
@@ -1462,6 +1499,6 @@ export async function downloadInvoicePdf({
   }
 
   const safeInvFile = `Invoice-${invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
-  doc.save(safeInvFile);
+  savePdfDocument(doc, safeInvFile);
   return safeInvFile;
 }

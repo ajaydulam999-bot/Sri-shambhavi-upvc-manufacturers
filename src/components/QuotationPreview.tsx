@@ -51,7 +51,7 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
-  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
+  const [pdfNotice, setPdfNotice] = useState<{ text: string; isError?: boolean } | null>(null);
   const [includeCoverLetter, setIncludeCoverLetter] = useState(true);
   const [includeWarrantyPage, setIncludeWarrantyPage] = useState(true);
   const [includeHardwarePage, setIncludeHardwarePage] = useState(true);
@@ -162,10 +162,14 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
         includeHardwarePage: showHardwareSheet,
         svgContainer: svgContainerRef.current,
       });
-      setPdfNotice(`Downloaded ${filename}`);
+      setPdfNotice({ text: `Downloaded ${filename}` });
       window.setTimeout(() => setPdfNotice(null), 4000);
-    } catch {
-      setPdfNotice('Could not generate PDF. Please try Print as a backup.');
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : '';
+      setPdfNotice({
+        text: `Could not generate PDF${msg ? ` (${msg})` : ''}. Please tap Print and choose "Save as PDF".`,
+        isError: true,
+      });
     } finally {
       setDownloadingPdf(false);
     }
@@ -268,8 +272,14 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
         </div>
 
         {pdfNotice && (
-          <div className="px-3 py-2 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
-            {pdfNotice}
+          <div
+            className={`px-3 py-2 text-xs font-medium rounded-lg border ${
+              pdfNotice.isError
+                ? 'text-red-800 bg-red-50 border-red-200'
+                : 'text-emerald-800 bg-emerald-50 border-emerald-200'
+            }`}
+          >
+            {pdfNotice.text}
           </div>
         )}
 
