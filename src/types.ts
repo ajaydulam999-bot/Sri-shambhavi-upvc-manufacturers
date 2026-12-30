@@ -560,6 +560,7 @@ export const HARDWARE_SPEC_PRESETS = [
 ];
 
 export const PROFILE_BRAND_PRESETS = [
+  'ProMax uPVC',
   'Kommerling',
   'Rehau',
   'Aluplast',

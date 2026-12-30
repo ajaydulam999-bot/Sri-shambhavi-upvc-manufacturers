@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { LogOut } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
@@ -131,7 +131,12 @@ export default function App() {
   const [syncingAll, setSyncingAll] = useState(false);
   const [savingPayment, setSavingPayment] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [autoInstallation, setAutoInstallation] = useState<boolean>(true);
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
+  const didMountRef = useRef(false);
+  const autoCloudBusyRef = useRef(false);
+  const lastAutoSavedSigRef = useRef<string>('');
+  const autoSyncedUidRef = useRef<string | null>(null);
 
   const showToast = useCallback((text: string, tone: 'info' | 'error' = 'info') => {
     setToast({ text, tone });
@@ -178,17 +183,73 @@ export default function App() {
       setSavedQuotes(remoteQuotes);
       // Mark any local backup quote that already exists in cloud as synced
       const remoteIds = new Set(remoteQuotes.map((q) => q.id));
-      setLocalArchive((prev) => {
-        let changed = false;
-        let next = prev;
-        for (const entry of prev) {
-          if (remoteIds.has(entry.quote.id) && !entry.syncedToCloud) {
-            next = markLocalQuoteSynced(entry.quote.id);
-            changed = true;
+      let syncedArchive = loadLocalArchive();
+      let changed = false;
+      for (const entry of syncedArchive) {
+        if (remoteIds.has(entry.quote.id) && !entry.syncedToCloud) {
+          syncedArchive = markLocalQuoteSynced(entry.quote.id);
+          changed = true;
+        }
+      }
+      if (changed) {
+        setLocalArchive(syncedArchive);
+      }
+
+      // Automatically upload any unsynced device quotes once per sign-in session
+      if (autoSyncedUidRef.current !== uid) {
+        autoSyncedUidRef.current = uid;
+        const pendingEntries = syncedArchive.filter(
+          (entry) =>
+            (!remoteIds.has(entry.quote.id) || !entry.syncedToCloud) &&
+            (entry.items.length > 0 || entry.quote.customerName.trim().length > 0)
+        );
+        if (pendingEntries.length > 0 && navigator.onLine !== false) {
+          let uploaded = 0;
+          for (const entry of pendingEntries) {
+            try {
+              const exists = remoteIds.has(entry.quote.id);
+              const qHeader: QuotationHeader = {
+                ...entry.quote,
+                ownerId: uid,
+                customerName: entry.quote.customerName.trim() || 'Valued Customer',
+              };
+              const qItems = entry.items.map((it, idx) => ({
+                ...it,
+                ownerId: uid,
+                quoteId: qHeader.id,
+                sortOrder: idx,
+              }));
+              const qPayments = entry.payments.map((p) => ({
+                ...p,
+                ownerId: uid,
+                quoteId: qHeader.id,
+              }));
+              const existingCloudItemIds = exists
+                ? (await loadQuotationItems(uid, qHeader.id)).map((i) => i.id)
+                : [];
+              await saveQuotationWithItems(
+                uid,
+                qHeader,
+                qItems,
+                exists,
+                existingCloudItemIds,
+                qPayments
+              );
+              setLocalArchive(markLocalQuoteSynced(qHeader.id));
+              uploaded += 1;
+            } catch {
+              // Keep unsynced locally so user can retry anytime
+            }
+          }
+          if (uploaded > 0) {
+            const refreshed = await listQuotations(uid);
+            setSavedQuotes(refreshed);
+            showToast(
+              `Auto-synced ${uploaded} saved ${uploaded === 1 ? 'quotation' : 'quotations'} to cloud.`
+            );
           }
         }
-        return changed ? next : prev;
-      });
+      }
     } catch (err) {
       showToast(getReadableFirestoreError(err), 'error');
     } finally {
@@ -209,6 +270,7 @@ export default function App() {
         );
         void refreshCloudData(nextUser.uid);
       } else {
+        autoSyncedUidRef.current = null;
         setSavedQuotes([]);
       }
     });
@@ -232,6 +294,16 @@ export default function App() {
       activeQuote.transportCharge,
     ]
   );
+
+  // Automatically keep installation charge synced with Rate Card per sq.ft rate unless overridden
+  useEffect(() => {
+    if (!autoInstallation || isLocked) return;
+    if ((settings.installationPerSqFt || 0) <= 0) return;
+    const computedInstall = Math.round(summary.totalAreaSqFt * settings.installationPerSqFt);
+    if (activeQuote.installationCharge !== computedInstall) {
+      setActiveQuote((prev) => ({ ...prev, installationCharge: computedInstall }));
+    }
+  }, [autoInstallation, activeQuote.installationCharge, activeQuote.status, settings.installationPerSqFt, summary.totalAreaSqFt]);
 
   // Automatically persist active working draft on this device so reloads never lose work
   useEffect(() => {
@@ -307,6 +379,8 @@ export default function App() {
     setPayments([]);
     setIsExistingQuote(false);
     setPreviousItemIds([]);
+    setAutoInstallation(true);
+    lastAutoSavedSigRef.current = '';
     setTab('designer');
     showToast('Started a fresh quotation.');
   };
@@ -456,6 +530,96 @@ export default function App() {
   const handleAutoArchive = (reason: string) => {
     void persistQuotePermanently(true, reason);
   };
+
+  // Automatic background save to Permanent Local Archive & Cloud Firestore
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    if (isLocked || savingQuote) return;
+    const hasMeaningfulContent =
+      items.length > 0 || activeQuote.customerName.trim().length > 0;
+    if (!hasMeaningfulContent) return;
+
+    const ownerId = user?.uid ?? 'local';
+    const { preparedHeader, preparedItems, preparedPayments } = buildPreparedSnapshot(ownerId);
+    const signature = JSON.stringify({
+      h: {
+        id: preparedHeader.id,
+        qn: preparedHeader.quoteNumber,
+        cn: preparedHeader.customerName,
+        cp: preparedHeader.customerPhone,
+        ce: preparedHeader.customerEmail,
+        ca: preparedHeader.customerAddress,
+        sn: preparedHeader.siteName,
+        qd: preparedHeader.quoteDate,
+        vd: preparedHeader.validityDays,
+        pw: preparedHeader.profileWarranty,
+        hw: preparedHeader.hardwareWarranty,
+        sw: preparedHeader.serviceWarranty,
+        nt: preparedHeader.notes,
+        gs: preparedHeader.gstPercent,
+        ds: preparedHeader.discountPercent,
+        ic: preparedHeader.installationCharge,
+        tc: preparedHeader.transportCharge,
+        gt: preparedHeader.grandTotal,
+        pa: preparedHeader.paidAmount,
+        po: preparedHeader.paidOutAmount,
+      },
+      i: preparedItems.map((it) => `${it.id}:${it.code}:${it.widthMm}:${it.heightMm}:${it.quantity}:${it.frameColor}:${it.glassType}:${it.hardwareSpec}:${it.lineTotal}:${it.remarks}`),
+      p: preparedPayments.map((p) => `${p.id}:${p.amount}:${p.direction}`),
+    });
+
+    if (signature === lastAutoSavedSigRef.current) return;
+
+    const timer = window.setTimeout(async () => {
+      // Always save to permanent device archive automatically
+      const nextLocal = upsertLocalQuoteBundle(
+        preparedHeader,
+        preparedItems,
+        preparedPayments,
+        false
+      );
+      setLocalArchive(nextLocal);
+      lastAutoSavedSigRef.current = signature;
+
+      // Also sync silently to cloud whenever signed in and online
+      if (!user || autoCloudBusyRef.current || navigator.onLine === false) return;
+      autoCloudBusyRef.current = true;
+      try {
+        await saveQuotationWithItems(
+          user.uid,
+          preparedHeader,
+          preparedItems,
+          isExistingQuote,
+          previousItemIds,
+          preparedPayments
+        );
+        setLocalArchive(markLocalQuoteSynced(preparedHeader.id));
+        setIsExistingQuote(true);
+        setPreviousItemIds(preparedItems.map((it) => it.id));
+        const refreshed = await listQuotations(user.uid);
+        setSavedQuotes(refreshed);
+      } catch {
+        // Remains permanently saved in device archive for automatic retry
+      } finally {
+        autoCloudBusyRef.current = false;
+      }
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    activeQuote,
+    buildPreparedSnapshot,
+    isExistingQuote,
+    isLocked,
+    items,
+    payments,
+    previousItemIds,
+    savingQuote,
+    user,
+  ]);
 
   const handleSyncAllLocal = async () => {
     if (!user) {
@@ -615,20 +779,39 @@ export default function App() {
       return;
     }
 
-    if (!isExistingQuote) {
-      showToast('Payment saved on this device. Tap Save Quote to sync permanently to cloud.');
-      return;
-    }
-
     setSavingPayment(true);
     try {
-      await addPaymentAndSyncQuote(user.uid, activeQuote.id, payment, {
-        paidAmount: nextTotals.totalIn,
-        paidOutAmount: nextTotals.totalOut,
-        invoiceNumber: invNum,
-        invoiceDate: invDate,
-      });
-      setLocalArchive(markLocalQuoteSynced(activeQuote.id));
+      if (!isExistingQuote) {
+        // Automatically save parent quote + items + payment together in cloud
+        const { preparedHeader, preparedItems } = buildPreparedSnapshot(user.uid);
+        const fullHeader: QuotationHeader = {
+          ...preparedHeader,
+          paidAmount: nextTotals.totalIn,
+          paidOutAmount: nextTotals.totalOut,
+          invoiceNumber: invNum,
+          invoiceDate: invDate,
+        };
+        await saveQuotationWithItems(
+          user.uid,
+          fullHeader,
+          preparedItems,
+          false,
+          [],
+          nextPayments
+        );
+        setIsExistingQuote(true);
+        setPreviousItemIds(preparedItems.map((it) => it.id));
+        setLocalArchive(markLocalQuoteSynced(fullHeader.id));
+        setSavedQuotes(await listQuotations(user.uid));
+      } else {
+        await addPaymentAndSyncQuote(user.uid, activeQuote.id, payment, {
+          paidAmount: nextTotals.totalIn,
+          paidOutAmount: nextTotals.totalOut,
+          invoiceNumber: invNum,
+          invoiceDate: invDate,
+        });
+        setLocalArchive(markLocalQuoteSynced(activeQuote.id));
+      }
       showToast(
         `${payment.direction === 'in' ? 'Payment In' : 'Payment Out'} of ${formatINR(payment.amount)} saved. Balance updated.`
       );
@@ -788,6 +971,27 @@ export default function App() {
 
   const handleSaveSettings = async (next: CompanySettings) => {
     setSettings(next);
+    // Automatically reflect updated defaults onto an open unsaved draft quote
+    if (!isExistingQuote && !isLocked) {
+      setActiveQuote((prev) => ({
+        ...prev,
+        gstPercent: next.defaultGstPercent ?? prev.gstPercent,
+        validityDays: next.defaultValidityDays || prev.validityDays,
+        profileWarranty:
+          prev.profileWarranty.trim() ||
+          (next.warranty?.profileYears > 0 ? `${next.warranty.profileYears} Years` : ''),
+        hardwareWarranty:
+          prev.hardwareWarranty.trim() ||
+          (next.warranty?.hardwareYears > 0
+            ? `${next.warranty.hardwareYears} ${next.warranty.hardwareYears === 1 ? 'Year' : 'Years'}`
+            : ''),
+        serviceWarranty:
+          prev.serviceWarranty.trim() ||
+          (next.warranty?.workmanshipYears > 0
+            ? `${next.warranty.workmanshipYears} ${next.warranty.workmanshipYears === 1 ? 'Year' : 'Years'}`
+            : ''),
+      }));
+    }
     if (!user) {
       showToast('Rates updated for this session. Sign in to save permanently.');
       return;
@@ -990,6 +1194,7 @@ export default function App() {
 
         {tab === 'designer' && (
           <WindowDesignerPanel
+            key={activeQuote.id}
             quoteId={activeQuote.id}
             ownerId={user?.uid ?? 'local'}
             items={items}
@@ -1010,7 +1215,24 @@ export default function App() {
             isLocked={isLocked}
             isSignedIn={Boolean(user)}
             saving={savingQuote}
-            onUpdateHeader={(patch) => setActiveQuote((prev) => ({ ...prev, ...patch }))}
+            autoInstallation={autoInstallation}
+            onResetAutoInstallation={() => {
+              setAutoInstallation(true);
+              if (settings.installationPerSqFt > 0) {
+                setActiveQuote((prev) => ({
+                  ...prev,
+                  installationCharge: Math.round(
+                    summary.totalAreaSqFt * settings.installationPerSqFt
+                  ),
+                }));
+              }
+            }}
+            onUpdateHeader={(patch) => {
+              if (Object.prototype.hasOwnProperty.call(patch, 'installationCharge')) {
+                setAutoInstallation(false);
+              }
+              setActiveQuote((prev) => ({ ...prev, ...patch }));
+            }}
             onSaveQuote={handleSaveQuote}
             onAutoArchive={handleAutoArchive}
             onSignIn={handleSignIn}

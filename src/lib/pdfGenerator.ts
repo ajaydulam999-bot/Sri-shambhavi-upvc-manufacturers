@@ -1,6 +1,18 @@
 import { jsPDF } from 'jspdf';
 import { BRAND_LOGO_CROP, BRAND_LOGO_PATH } from '../components/BrandLogo';
 import {
+  getMatchedHardwareItems,
+  loadHardwareImageDataUrl,
+  type HardwareCatalogItem,
+} from './hardwareCatalog';
+import {
+  getGlassFinish,
+  getProfileFinish,
+  loadMaterialImageDataUrl,
+  type GlassFinishItem,
+  type ProfileFinishItem,
+} from './materialCatalog';
+import {
   DEFAULT_COMPANY_SETTINGS,
   DEFAULT_HARDWARE,
   DEFAULT_WARRANTY,
@@ -212,8 +224,6 @@ export async function downloadQuotationPdf({
   const itemHardwareNotes = items
     .filter((i) => i.hardwareSpec && i.hardwareSpec.trim().length > 0)
     .map((i) => ({ code: i.code, location: i.location, spec: i.hardwareSpec.trim() }));
-  const shouldRenderHardwarePage =
-    includeHardwarePage && (filledHardware.length > 0 || itemHardwareNotes.length > 0);
 
   const summary = computeQuotationSummary(
     items,
@@ -225,8 +235,73 @@ export async function downloadQuotationPdf({
   const avgPerSqFtExclGst =
     summary.totalAreaSqFt > 0 ? summary.afterDiscount / summary.totalAreaSqFt : 0;
 
-  // Load cropped logo + all SVG window elevations
+  // Deduplicate 3D hardware catalog items actually used across this quotation
+  const usedHardwareCatalog = Array.from(
+    items.reduce((map, it) => {
+      for (const hw of getMatchedHardwareItems(it.hardwareSpec)) {
+        const existing = map.get(hw.id);
+        if (existing) {
+          if (!existing.codes.includes(it.code)) existing.codes.push(it.code);
+        } else {
+          map.set(hw.id, { item: hw, codes: [it.code] });
+        }
+      }
+      return map;
+    }, new Map<string, { item: HardwareCatalogItem; codes: string[] }>())
+  ).map(([, v]) => v);
+
+  // Deduplicate ProMax profile finishes actually used across this quotation
+  const usedProfileFinishes = Array.from(
+    items.reduce((map, it) => {
+      const pf = getProfileFinish(it.frameColor);
+      const existing = map.get(pf.id);
+      if (existing) {
+        if (!existing.codes.includes(it.code)) existing.codes.push(it.code);
+      } else {
+        map.set(pf.id, { item: pf, codes: [it.code] });
+      }
+      return map;
+    }, new Map<string, { item: ProfileFinishItem; codes: string[] }>())
+  ).map(([, v]) => v);
+
+  // Deduplicate 3D glass finishes actually used across this quotation
+  const usedGlassFinishes = Array.from(
+    items.reduce((map, it) => {
+      const gf = getGlassFinish(it.glassType);
+      const existing = map.get(gf.id);
+      if (existing) {
+        if (!existing.codes.includes(it.code)) existing.codes.push(it.code);
+      } else {
+        map.set(gf.id, { item: gf, codes: [it.code] });
+      }
+      return map;
+    }, new Map<string, { item: GlassFinishItem; codes: string[] }>())
+  ).map(([, v]) => v);
+
+  const shouldRenderVisualPage =
+    includeHardwarePage &&
+    (usedProfileFinishes.length > 0 ||
+      usedGlassFinishes.length > 0 ||
+      filledHardware.length > 0 ||
+      itemHardwareNotes.length > 0 ||
+      usedHardwareCatalog.length > 0);
+
+  // Load cropped logo + all SVG window elevations + used 3D material & hardware images
   const logoPromise = loadCroppedLogoDataUrl();
+  const hardwareImages: Record<string, string | null> = {};
+  const profileImages: Record<string, string | null> = {};
+  const glassImages: Record<string, string | null> = {};
+  const hwImagesPromise = Promise.all([
+    ...usedHardwareCatalog.map(async ({ item: hw }) => {
+      hardwareImages[hw.id] = await loadHardwareImageDataUrl(hw.imageUrl);
+    }),
+    ...usedProfileFinishes.map(async ({ item: pf }) => {
+      profileImages[pf.id] = await loadMaterialImageDataUrl(pf.imageUrl);
+    }),
+    ...usedGlassFinishes.map(async ({ item: gf }) => {
+      glassImages[gf.id] = await loadMaterialImageDataUrl(gf.imageUrl);
+    }),
+  ]);
   const svgImages: Record<string, { dataUrl: string; aspect: number } | null> = {};
   if (svgContainer) {
     for (const item of items) {
@@ -236,19 +311,18 @@ export async function downloadQuotationPdf({
       svgImages[item.id] = await svgElementToPngDataUrl(el);
     }
   }
-  const logoDataUrl = await logoPromise;
+  const [logoDataUrl] = await Promise.all([logoPromise, hwImagesPromise]);
   const logoAspect = BRAND_LOGO_CROP.sw / BRAND_LOGO_CROP.sh;
 
-  const refBarText = cleanPdfText(
+  const refLeftText = cleanPdfText(
     [
-      `Quote No.: ${quote.quoteNumber}`,
-      `Customer Name: ${quote.customerName || 'Valued Customer'}`,
-      quote.customerEmail ? `Email: ${quote.customerEmail}` : '',
-      `Date: ${quote.quoteDate}`,
+      `Prepared for: ${quote.customerName || 'Valued Customer'}`,
+      quote.customerPhone ? quote.customerPhone : '',
     ]
       .filter(Boolean)
-      .join('  /  ')
+      .join('  |  ')
   );
+  const refRightText = cleanPdfText(`${quote.quoteNumber}  |  ${quote.quoteDate}`);
 
   // Running letterhead + gold rule + quote reference bar (returns Y where body begins)
   const drawRunningHeader = (): number => {
@@ -305,14 +379,20 @@ export async function downloadQuotationPdf({
     doc.setLineWidth(0.7);
     doc.line(margin, lineY, pageW - margin, lineY);
 
-    // Reference bar centered under gold divider
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.9);
+    // Balanced left/right executive reference bar under gold divider
+    doc.setFillColor(248, 250, 252);
+    doc.rect(margin, lineY + 0.4, contentW, 6.4, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.1);
+    doc.setTextColor(...brandNavy);
+    const leftClipped = doc.splitTextToSize(refLeftText, contentW * 0.65)[0] || refLeftText;
+    doc.text(leftClipped, margin + 2.5, lineY + 4.6);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.0);
     doc.setTextColor(...slateDark);
-    const wrappedRef = doc.splitTextToSize(refBarText, contentW);
-    doc.text(wrappedRef[0] || refBarText, pageW / 2, lineY + 4.3, { align: 'center' });
+    doc.text(refRightText, pageW - margin - 2.5, lineY + 4.6, { align: 'right' });
 
-    const bottomLineY = lineY + 6.5;
+    const bottomLineY = lineY + 6.8;
     doc.setDrawColor(...borderLight);
     doc.setLineWidth(0.25);
     doc.line(margin, bottomLineY, pageW - margin, bottomLineY);
@@ -352,40 +432,108 @@ export async function downloadQuotationPdf({
   if (includeCoverLetter) {
     let y = startNewPage() + 4;
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.8);
-    doc.setTextColor(...slateDark);
-    doc.text('To', margin, y);
-    y += 5;
+    // Executive "Prepared For" Client Card (left: serif name & site; right: mobile & reference rows)
+    const metaRows: [string, string, boolean][] = [];
+    if (quote.customerPhone) metaRows.push(['MOBILE', quote.customerPhone, true]);
+    if (quote.customerEmail) metaRows.push(['EMAIL', quote.customerEmail, false]);
+    metaRows.push(['QUOTE NO.', quote.quoteNumber, false]);
+    metaRows.push(['DATE', quote.quoteDate, false]);
+    metaRows.push(['VALIDITY', `${quote.validityDays} Days`, false]);
 
+    const leftCardW = contentW * 0.56;
+    const rightCardX = margin + leftCardW;
+    const rightCardW = contentW - leftCardW;
+    const rowStep = 7.2;
+
+    const addrLines = quote.customerAddress
+      ? doc.splitTextToSize(cleanPdfText(quote.customerAddress), leftCardW - 12)
+      : [];
+    const nameLines = doc.splitTextToSize(
+      cleanPdfText(quote.customerName || 'Valued Customer'),
+      leftCardW - 12
+    );
+    const leftNeedH =
+      15 +
+      nameLines.slice(0, 2).length * 6.5 +
+      (quote.siteName ? 5 : 0) +
+      addrLines.slice(0, 3).length * 3.8;
+    const cardHeight = Math.max(metaRows.length * rowStep, leftNeedH, 32);
+
+    // Card backgrounds & hairline outer border
+    doc.setFillColor(248, 250, 252);
+    doc.rect(margin, y, leftCardW, cardHeight, 'F');
+    doc.setFillColor(255, 255, 255);
+    doc.rect(rightCardX, y, rightCardW, cardHeight, 'F');
+    doc.setDrawColor(...borderLight);
+    doc.setLineWidth(0.3);
+    doc.rect(margin, y, contentW, cardHeight);
+    doc.line(rightCardX, y, rightCardX, y + cardHeight);
+
+    // Full-width brushed gold top rule
+    doc.setFillColor(...accentGold);
+    doc.rect(margin, y, contentW, 0.9, 'F');
+
+    // Left column: Prepared For kicker + display serif customer name + short gold rule + site/address
+    let ly = y + 7.2;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
+    doc.setFontSize(6.8);
+    doc.setTextColor(153, 121, 61);
+    doc.text('PREPARED FOR', margin + 6, ly);
+    ly += 7.2;
+
+    doc.setFont('times', 'bold');
+    doc.setFontSize(17.5);
     doc.setTextColor(...brandNavy);
-    doc.text(cleanPdfText(quote.customerName || 'Valued Customer'), margin, y);
-    y += 4.6;
+    doc.text(nameLines.slice(0, 2), margin + 6, ly);
+    ly += nameLines.slice(0, 2).length * 6.4 - 2.6;
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.2);
-    doc.setTextColor(...slateMid);
+    doc.setDrawColor(...accentGold);
+    doc.setLineWidth(0.4);
+    doc.line(margin + 6, ly, margin + 20, ly);
+    ly += 4.6;
+
     if (quote.siteName) {
-      doc.text(cleanPdfText(quote.siteName), margin, y);
-      y += 4.2;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.4);
+      doc.setTextColor(...slateDark);
+      doc.text(
+        doc.splitTextToSize(cleanPdfText(quote.siteName), leftCardW - 12)[0] || '',
+        margin + 6,
+        ly
+      );
+      ly += 4.4;
     }
-    if (quote.customerAddress) {
-      const addrLines = doc.splitTextToSize(cleanPdfText(quote.customerAddress), 120);
-      doc.text(addrLines, margin, y);
-      y += addrLines.length * 4;
-    }
-    if (quote.customerPhone) {
-      doc.text(cleanPdfText(`Contact: ${quote.customerPhone}`), margin, y);
-      y += 4;
-    }
-    if (quote.customerEmail) {
-      doc.text(cleanPdfText(`Email: ${quote.customerEmail}`), margin, y);
-      y += 4;
+    if (addrLines.length > 0) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(...slateMid);
+      doc.text(addrLines.slice(0, 3), margin + 6, ly);
     }
 
-    y += 14;
+    // Right column: structured Mobile / Email / Quote No. / Date / Validity rows
+    const actualRowStep = cardHeight / metaRows.length;
+    metaRows.forEach(([label, val, highlight], idx) => {
+      const ryTop = y + idx * actualRowStep;
+      if (idx > 0) {
+        doc.setDrawColor(241, 245, 249);
+        doc.setLineWidth(0.25);
+        doc.line(rightCardX, ryTop, rightCardX + rightCardW, ryTop);
+      }
+      const midY = ryTop + actualRowStep / 2 + 1.1;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.6);
+      doc.setTextColor(...slateMid);
+      doc.text(label, rightCardX + 4.5, midY);
+
+      doc.setFont('helvetica', highlight ? 'bold' : idx <= 2 ? 'bold' : 'normal');
+      doc.setFontSize(highlight ? 9.4 : 7.6);
+      doc.setTextColor(...(highlight ? brandNavy : slateDark));
+      const maxValW = rightCardW - 26;
+      const clippedVal = doc.splitTextToSize(cleanPdfText(val), maxValW)[0] || cleanPdfText(val);
+      doc.text(clippedVal, rightCardX + rightCardW - 4.5, midY, { align: 'right' });
+    });
+
+    y += cardHeight + 13;
     const letterText = (settings.coverLetter || DEFAULT_COMPANY_SETTINGS.coverLetter).trim();
     const paragraphs = letterText.split(/\n\s*\n/);
     doc.setFont('helvetica', 'normal');
@@ -604,7 +752,39 @@ export async function downloadQuotationPdf({
     doc.text('Accessories', accX + 2.5, cy + 3.8);
     cy += bandH;
 
-    // Profile details (left sub-column)
+    // Profile details (left sub-column) with paired 3D Profile Texture & 3D Glass Sample thumbnails
+    const pf = getProfileFinish(item.frameColor);
+    const gf = getGlassFinish(item.glassType);
+    const pThumbGap = 2.0;
+    const pThumbW = (halfRight - 5 - pThumbGap) / 2;
+    const pThumbH = 16.5;
+    const pTiles: { img: string | null; label: string }[] = [
+      { img: profileImages[pf.id] ?? null, label: pf.shortLabel },
+      { img: glassImages[gf.id] ?? null, label: gf.shortLabel },
+    ];
+    pTiles.forEach((tile, ti) => {
+      const tx = rightColX + 2.5 + ti * (pThumbW + pThumbGap);
+      const ty = cy + 1.4;
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(...borderLight);
+      doc.setLineWidth(0.18);
+      doc.rect(tx, ty, pThumbW, pThumbH, 'FD');
+      if (tile.img) {
+        try {
+          const side = Math.min(pThumbW - 2.2, pThumbH - 5.2);
+          doc.addImage(tile.img, 'JPEG', tx + (pThumbW - side) / 2, ty + 0.8, side, side);
+        } catch {
+          // Skip broken sample image cleanly
+        }
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(4.7);
+      doc.setTextColor(...slateDark);
+      const lblLine = doc.splitTextToSize(cleanPdfText(tile.label), pThumbW - 1.2)[0] || '';
+      doc.text(lblLine, tx + pThumbW / 2, ty + pThumbH - 1.2, { align: 'center' });
+    });
+
+    const profTextY = cy + 1.4 + pThumbH + 2.8;
     const features = [
       item.hasGrill ? 'Safety Grill' : null,
       item.hasTopFixed ? 'Top Fixed' : null,
@@ -616,29 +796,73 @@ export async function downloadQuotationPdf({
     ].filter(Boolean);
 
     const profileLines: string[] = [
-      ...(item.profileBrand ? [`Profile Brand : ${item.profileBrand.toUpperCase()}`] : []),
-      `Profile Color : ${fm.label.toUpperCase()}`,
-      `Mesh Type : ${item.hasMesh ? 'Yes (Mosquito Mesh)' : 'No'}`,
+      ...(item.profileBrand ? [`Brand : ${item.profileBrand.toUpperCase()}`] : []),
+      `Color : ${fm.label.toUpperCase()}`,
+      `Mesh : ${item.hasMesh ? 'Yes (Mosquito Mesh)' : 'No'}`,
       `Series : ${sm.shortLabel} (${sm.tracksLabel})`,
     ];
     if (features.length > 0) profileLines.push(`Features : ${features.join(', ')}`);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.6);
+    doc.setFontSize(6.1);
     doc.setTextColor(...slateDark);
     const wrappedProf: string[] = [];
     for (const ln of profileLines) {
       wrappedProf.push(...doc.splitTextToSize(cleanPdfText(ln), halfRight - 4.5));
     }
-    doc.text(wrappedProf.slice(0, 10), rightColX + 2.5, cy + 4.0);
+    const maxProfLines = Math.max(2, Math.floor((paBottom - profTextY) / 2.8));
+    doc.text(wrappedProf.slice(0, maxProfLines), rightColX + 2.5, profTextY);
 
-    // Accessories (ONLY user-added hardwareSpec — never unadded defaults!)
+    // Accessories (ONLY user-added hardwareSpec + matched 3D hardware thumbnails!)
+    const matchedHw = getMatchedHardwareItems(item.hardwareSpec);
     const hwText =
       item.hardwareSpec && item.hardwareSpec.trim() ? item.hardwareSpec.trim() : 'Not specified';
+    let accTextY = cy + 4.0;
+    if (matchedHw.length > 0) {
+      const thumbCols = 3;
+      const thumbGap = 1.6;
+      const thumbBoxW = (halfRight - 5 - thumbGap * (thumbCols - 1)) / thumbCols;
+      const thumbBoxH = 14.5;
+      const maxThumbs = Math.min(matchedHw.length, 6);
+      for (let ti = 0; ti < maxThumbs; ti++) {
+        const hw = matchedHw[ti];
+        const col = ti % thumbCols;
+        const row = Math.floor(ti / thumbCols);
+        const tx = accX + 2.5 + col * (thumbBoxW + thumbGap);
+        const ty = cy + 1.8 + row * (thumbBoxH + 1.4);
+        if (ty + thumbBoxH > paBottom - 1) break;
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(...borderLight);
+        doc.setLineWidth(0.18);
+        doc.rect(tx, ty, thumbBoxW, thumbBoxH, 'FD');
+        const hwImg = hardwareImages[hw.id];
+        if (hwImg) {
+          try {
+            const imgSide = Math.min(thumbBoxW - 2, thumbBoxH - 5.2);
+            doc.addImage(hwImg, 'JPEG', tx + (thumbBoxW - imgSide) / 2, ty + 0.8, imgSide, imgSide);
+          } catch {
+            // Skip broken thumbnail cleanly
+          }
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(4.7);
+        doc.setTextColor(...slateDark);
+        const shortLines = doc.splitTextToSize(cleanPdfText(hw.shortLabel), thumbBoxW - 1.2);
+        doc.text(shortLines[0] || '', tx + thumbBoxW / 2, ty + thumbBoxH - 1.2, {
+          align: 'center',
+        });
+      }
+      const rowsDrawn = Math.min(2, Math.ceil(maxThumbs / thumbCols));
+      accTextY = cy + 1.8 + rowsDrawn * (thumbBoxH + 1.4) + 2.4;
+    }
+    const maxTextLines = Math.max(2, Math.floor((paBottom - accTextY) / 3.0));
     doc.setFont('helvetica', item.hardwareSpec?.trim() ? 'normal' : 'italic');
+    doc.setFontSize(6.2);
     doc.setTextColor(...(item.hardwareSpec?.trim() ? slateDark : slateMid));
     const wrappedHw = doc.splitTextToSize(cleanPdfText(hwText), halfRight - 4.5);
-    doc.text(wrappedHw.slice(0, 10), accX + 2.5, cy + 4.0);
+    if (accTextY < paBottom - 1.5) {
+      doc.text(wrappedHw.slice(0, maxTextLines), accX + 2.5, accTextY);
+    }
 
     // Remarks row at bottom of card
     doc.setDrawColor(...borderLight);
@@ -938,16 +1162,126 @@ export async function downloadQuotationPdf({
     doc.text('Signed by Client', pageW - margin, wy + 4.5, { align: 'right' });
   }
 
-  // ---------------- OPTIONAL HARDWARE SCHEDULE (USER-ADDED ONLY) ----------------
-  if (shouldRenderHardwarePage) {
+  // ---------------- OPTIONAL 3D PROFILE, GLASS & HARDWARE VISUAL GUIDE ----------------
+  if (shouldRenderVisualPage) {
     let hy = startNewPage() + 1;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
     doc.setTextColor(...brandNavy);
-    doc.text('HARDWARE SCHEDULE (INCLUDED IN THIS QUOTE)', margin, hy + 2.5);
+    doc.text('3D PROFILE, GLASS & HARDWARE VISUAL GUIDE', margin, hy + 2.5);
     hy += 8;
 
+    const drawVisualCardsSection = (
+      heading: string,
+      entries: {
+        id: string;
+        img: string | null;
+        eyebrow: string;
+        name: string;
+        description: string;
+        codes: string[];
+      }[]
+    ) => {
+      if (entries.length === 0) return;
+      if (hy + 62 > bodyBottomY) {
+        hy = startNewPage() + 2;
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.4);
+      doc.setTextColor(...brandNavy);
+      doc.text(cleanPdfText(heading), margin, hy);
+      hy += 4.5;
+
+      const cols = 3;
+      const cardGapX = 3.5;
+      const cardGapY = 3.5;
+      const hCardW = (contentW - cardGapX * (cols - 1)) / cols;
+      const hCardH = 54;
+
+      entries.forEach((entry, idx) => {
+        const col = idx % cols;
+        if (col === 0 && idx > 0) {
+          hy += hCardH + cardGapY;
+        }
+        if (col === 0 && hy + hCardH > bodyBottomY) {
+          hy = startNewPage() + 2;
+        }
+        const cx = margin + col * (hCardW + cardGapX);
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(...borderLight);
+        doc.setLineWidth(0.3);
+        doc.rect(cx, hy, hCardW, hCardH, 'FD');
+
+        const imgBoxH = 29;
+        if (entry.img) {
+          try {
+            const side = 25;
+            doc.addImage(entry.img, 'JPEG', cx + (hCardW - side) / 2, hy + 2.5, side, side);
+          } catch {
+            // Skip image cleanly
+          }
+        }
+        doc.setDrawColor(...borderLight);
+        doc.line(cx, hy + imgBoxH, cx + hCardW, hy + imgBoxH);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.5);
+        doc.setTextColor(...accentGold);
+        const eyebrowLine = doc.splitTextToSize(cleanPdfText(entry.eyebrow.toUpperCase()), hCardW - 5)[0] || '';
+        doc.text(eyebrowLine, cx + 2.5, hy + imgBoxH + 3.6);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.4);
+        doc.setTextColor(...brandNavy);
+        const nameLine = doc.splitTextToSize(cleanPdfText(entry.name), hCardW - 5)[0] || entry.name;
+        doc.text(nameLine, cx + 2.5, hy + imgBoxH + 7.5);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(5.9);
+        doc.setTextColor(...slateMid);
+        const descLines = doc.splitTextToSize(cleanPdfText(entry.description), hCardW - 5);
+        doc.text(descLines.slice(0, 3), cx + 2.5, hy + imgBoxH + 11.2);
+
+        doc.setFillColor(...labelTint);
+        doc.rect(cx + 0.15, hy + hCardH - 6.2, hCardW - 0.3, 6.0, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.8);
+        doc.setTextColor(...slateDark);
+        const winText =
+          doc.splitTextToSize(cleanPdfText(`Windows: ${entry.codes.join(', ')}`), hCardW - 4)[0] || '';
+        doc.text(winText, cx + 2.5, hy + hCardH - 2.2);
+      });
+      hy += hCardH + 7;
+    };
+
+    drawVisualCardsSection(
+      'SELECTED uPVC PROFILE TEXTURES (PROMAX LAMINATED FINISH GUIDE)',
+      usedProfileFinishes.map(({ item: pf, codes }) => ({
+        id: pf.id,
+        img: profileImages[pf.id] ?? null,
+        eyebrow: `${pf.sourceLabel} | ${pf.finishType}`,
+        name: pf.name,
+        description: pf.description,
+        codes,
+      }))
+    );
+
+    drawVisualCardsSection(
+      'SELECTED GLASS COLOURS & GLAZING (3D VISUAL REFERENCE)',
+      usedGlassFinishes.map(({ item: gf, codes }) => ({
+        id: gf.id,
+        img: glassImages[gf.id] ?? null,
+        eyebrow: `${gf.categoryLabel} | ${gf.thicknessLabel}`,
+        name: gf.name,
+        description: gf.description,
+        codes,
+      }))
+    );
+
     if (filledHardware.length > 0) {
+      if (hy + 22 > bodyBottomY) {
+        hy = startNewPage() + 2;
+      }
       doc.setFillColor(...brandNavy);
       doc.rect(margin, hy, contentW, 7.2, 'F');
       doc.setFont('helvetica', 'bold');
@@ -984,6 +1318,78 @@ export async function downloadQuotationPdf({
         hy += rh;
       });
       hy += 7;
+    }
+
+    // Visual 3D Hardware Guide Grid (exact locks, handles, rollers & hinges selected in this quote)
+    if (usedHardwareCatalog.length > 0) {
+      if (hy + 62 > bodyBottomY) {
+        hy = startNewPage() + 2;
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.4);
+      doc.setTextColor(...brandNavy);
+      doc.text('SELECTED LOCKS, HANDLES & HARDWARE (3D VISUAL REFERENCE)', margin, hy);
+      hy += 4.5;
+
+      const cols = 3;
+      const cardGapX = 3.5;
+      const cardGapY = 3.5;
+      const hCardW = (contentW - cardGapX * (cols - 1)) / cols;
+      const hCardH = 54;
+
+      usedHardwareCatalog.forEach(({ item: hw, codes }, idx) => {
+        const col = idx % cols;
+        if (col === 0 && idx > 0) {
+          hy += hCardH + cardGapY;
+        }
+        if (col === 0 && hy + hCardH > bodyBottomY) {
+          hy = startNewPage() + 2;
+        }
+        const cx = margin + col * (hCardW + cardGapX);
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(...borderLight);
+        doc.setLineWidth(0.3);
+        doc.rect(cx, hy, hCardW, hCardH, 'FD');
+
+        const imgBoxH = 29;
+        const hwImg = hardwareImages[hw.id];
+        if (hwImg) {
+          try {
+            const side = 25;
+            doc.addImage(hwImg, 'JPEG', cx + (hCardW - side) / 2, hy + 2.5, side, side);
+          } catch {
+            // Skip image cleanly
+          }
+        }
+        doc.setDrawColor(...borderLight);
+        doc.line(cx, hy + imgBoxH, cx + hCardW, hy + imgBoxH);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.7);
+        doc.setTextColor(...accentGold);
+        doc.text(cleanPdfText(`${hw.categoryLabel.toUpperCase()} | ${hw.bestFor.toUpperCase()}`), cx + 2.5, hy + imgBoxH + 3.6);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.4);
+        doc.setTextColor(...brandNavy);
+        const nameLine = doc.splitTextToSize(cleanPdfText(hw.name), hCardW - 5)[0] || hw.name;
+        doc.text(nameLine, cx + 2.5, hy + imgBoxH + 7.5);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(5.9);
+        doc.setTextColor(...slateMid);
+        const descLines = doc.splitTextToSize(cleanPdfText(hw.description), hCardW - 5);
+        doc.text(descLines.slice(0, 3), cx + 2.5, hy + imgBoxH + 11.2);
+
+        doc.setFillColor(...labelTint);
+        doc.rect(cx + 0.15, hy + hCardH - 6.2, hCardW - 0.3, 6.0, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.8);
+        doc.setTextColor(...slateDark);
+        const winText = doc.splitTextToSize(cleanPdfText(`Windows: ${codes.join(', ')}`), hCardW - 4)[0] || '';
+        doc.text(winText, cx + 2.5, hy + hCardH - 2.2);
+      });
+      hy += hCardH + 7;
     }
 
     if (itemHardwareNotes.length > 0) {

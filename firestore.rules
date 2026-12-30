@@ -337,7 +337,7 @@ service cloud.firestore {
     }
 
     match /users/{userId}/quotations/{quoteId} {
-      allow get: if isOwner(userId) && isValidId(quoteId) && existing().ownerId == request.auth.uid;
+      allow get: if isOwner(userId) && isValidId(quoteId) && (resource == null || existing().ownerId == request.auth.uid);
       allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
 
       allow create: if isOwner(userId)

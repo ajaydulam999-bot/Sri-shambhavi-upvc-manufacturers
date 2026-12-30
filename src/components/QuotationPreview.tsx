@@ -1,5 +1,12 @@
 import React, { useRef, useState } from 'react';
-import { Check, Copy, Download, MessageCircle, Printer, Receipt, Save, ShieldCheck, Wrench } from 'lucide-react';
+import { Check, Copy, Download, MessageCircle, Printer, Receipt, Save, ShieldCheck, Wrench, X } from 'lucide-react';
+import { getMatchedHardwareItems, type HardwareCatalogItem } from '../lib/hardwareCatalog';
+import {
+  getGlassFinish,
+  getProfileFinish,
+  type GlassFinishItem,
+  type ProfileFinishItem,
+} from '../lib/materialCatalog';
 import { downloadQuotationPdf, getFilledHardwareEntries } from '../lib/pdfGenerator';
 import {
   DEFAULT_WARRANTY,
@@ -30,6 +37,8 @@ interface QuotationPreviewProps {
   isLocked: boolean;
   isSignedIn: boolean;
   saving: boolean;
+  autoInstallation?: boolean;
+  onResetAutoInstallation?: () => void;
   onUpdateHeader: (patch: Partial<QuotationHeader>) => void;
   onSaveQuote: () => void;
   onAutoArchive?: (reason: string) => void;
@@ -45,6 +54,8 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
   isLocked,
   isSignedIn,
   saving,
+  autoInstallation = false,
+  onResetAutoInstallation,
   onUpdateHeader,
   onSaveQuote,
   onAutoArchive,
@@ -57,6 +68,12 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
   const [includeCoverLetter, setIncludeCoverLetter] = useState(true);
   const [includeWarrantyPage, setIncludeWarrantyPage] = useState(true);
   const [includeHardwarePage, setIncludeHardwarePage] = useState(true);
+  const [zoomedVisual, setZoomedVisual] = useState<{
+    title: string;
+    eyebrow: string;
+    imageUrl: string;
+    description: string;
+  } | null>(null);
   const svgContainerRef = useRef<HTMLDivElement>(null);
 
   const summary = computeQuotationSummary(
@@ -106,8 +123,55 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
   const itemHardwareNotes = items
     .filter((i) => i.hardwareSpec && i.hardwareSpec.trim().length > 0)
     .map((i) => ({ code: i.code, location: i.location, spec: i.hardwareSpec.trim() }));
-  const hasAnyHardware = filledHardware.length > 0 || itemHardwareNotes.length > 0;
-  const showHardwareSheet = includeHardwarePage && hasAnyHardware;
+
+  // Deduplicated list of 3D hardware items actually selected across this quote
+  const usedHardwareCatalog = Array.from(
+    items.reduce((map, it) => {
+      for (const hw of getMatchedHardwareItems(it.hardwareSpec)) {
+        const existing = map.get(hw.id);
+        if (existing) {
+          if (!existing.codes.includes(it.code)) existing.codes.push(it.code);
+        } else {
+          map.set(hw.id, { item: hw, codes: [it.code] });
+        }
+      }
+      return map;
+    }, new Map<string, { item: HardwareCatalogItem; codes: string[] }>())
+  ).map(([, v]) => v);
+
+  // Deduplicated list of ProMax profile textures actually selected across this quote
+  const usedProfileFinishes = Array.from(
+    items.reduce((map, it) => {
+      const pf = getProfileFinish(it.frameColor);
+      const existing = map.get(pf.id);
+      if (existing) {
+        if (!existing.codes.includes(it.code)) existing.codes.push(it.code);
+      } else {
+        map.set(pf.id, { item: pf, codes: [it.code] });
+      }
+      return map;
+    }, new Map<string, { item: ProfileFinishItem; codes: string[] }>())
+  ).map(([, v]) => v);
+
+  // Deduplicated list of 3D glass colors actually selected across this quote
+  const usedGlassFinishes = Array.from(
+    items.reduce((map, it) => {
+      const gf = getGlassFinish(it.glassType);
+      const existing = map.get(gf.id);
+      if (existing) {
+        if (!existing.codes.includes(it.code)) existing.codes.push(it.code);
+      } else {
+        map.set(gf.id, { item: gf, codes: [it.code] });
+      }
+      return map;
+    }, new Map<string, { item: GlassFinishItem; codes: string[] }>())
+  ).map(([, v]) => v);
+
+  const hasAnyHardware =
+    filledHardware.length > 0 || itemHardwareNotes.length > 0 || usedHardwareCatalog.length > 0;
+  const hasAnyVisualGuide =
+    hasAnyHardware || usedProfileFinishes.length > 0 || usedGlassFinishes.length > 0;
+  const showHardwareSheet = includeHardwarePage && hasAnyVisualGuide;
 
   const buildWhatsappSummary = () => {
     const lines: string[] = [
@@ -479,16 +543,24 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
               {!isLocked && settings.installationPerSqFt > 0 && (
                 <button
                   type="button"
-                  onClick={() =>
-                    onUpdateHeader({
-                      installationCharge: Math.round(
-                        summary.totalAreaSqFt * settings.installationPerSqFt
-                      ),
-                    })
-                  }
-                  className="text-[10px] font-medium text-[#003371] hover:underline"
+                  onClick={() => {
+                    if (onResetAutoInstallation) {
+                      onResetAutoInstallation();
+                    } else {
+                      onUpdateHeader({
+                        installationCharge: Math.round(
+                          summary.totalAreaSqFt * settings.installationPerSqFt
+                        ),
+                      });
+                    }
+                  }}
+                  className={`text-[10px] font-medium ${
+                    autoInstallation ? 'text-emerald-700' : 'text-[#003371] hover:underline'
+                  }`}
                 >
-                  Auto ₹{settings.installationPerSqFt}/sf
+                  {autoInstallation
+                    ? `Auto ON (₹${settings.installationPerSqFt}/sf)`
+                    : `Reset Auto (₹${settings.installationPerSqFt}/sf)`}
                 </button>
               )}
             </div>
@@ -542,7 +614,7 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
               />
               Include Warranty & uPVC Terms
             </label>
-            {hasAnyHardware && (
+            {hasAnyVisualGuide && (
               <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-medium">
                 <input
                   type="checkbox"
@@ -550,7 +622,7 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
                   onChange={(e) => setIncludeHardwarePage(e.target.checked)}
                   className="accent-[#003371]"
                 />
-                Include Added Hardware Sheet
+                Include 3D Profile, Glass & Hardware Guide
               </label>
             )}
           </div>
@@ -595,45 +667,105 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
               </div>
             </header>
 
-            <div className="py-2.5 px-3 bg-[#F7F9FC] border-b border-slate-200 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] font-medium text-slate-700">
-              <span>
-                Quote No.: <strong className="font-mono text-[#003371]">{quote.quoteNumber}</strong>
-              </span>
-              <span className="text-slate-300">/</span>
-              <span>
-                Customer Name: <strong className="text-slate-900">{quote.customerName || 'Valued Customer'}</strong>
-              </span>
-              {quote.customerEmail && (
-                <>
-                  <span className="text-slate-300">/</span>
-                  <span>
-                    Email: <strong className="text-slate-900">{quote.customerEmail}</strong>
-                  </span>
-                </>
-              )}
-              <span className="text-slate-300">/</span>
-              <span>
-                Date: <strong className="font-mono text-slate-900">{quote.quoteDate}</strong>
-              </span>
+            <div className="py-2.5 px-4 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-slate-600">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="text-slate-500">Prepared for</span>
+                <span className="font-semibold text-[#003371]">
+                  {quote.customerName || 'Valued Customer'}
+                </span>
+                {quote.customerPhone && (
+                  <>
+                    <span className="text-slate-300" aria-hidden="true">·</span>
+                    <span className="font-mono font-medium text-slate-800 tabular-nums">
+                      {quote.customerPhone}
+                    </span>
+                  </>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="font-mono font-semibold text-[#003371]">{quote.quoteNumber}</span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="font-mono text-slate-700 tabular-nums">{quote.quoteDate}</span>
+              </div>
             </div>
 
             <div className="py-7 space-y-6 text-sm text-slate-800">
-              <div className="space-y-0.5 text-xs">
-                <div className="font-bold text-slate-900">To</div>
-                <div className="text-sm font-bold text-[#003371]">
-                  {quote.customerName || 'Valued Customer'}
+              <section className="bg-[#F8FAFC] border border-slate-200 border-t-2 border-t-[#B08E4D] rounded-sm overflow-hidden">
+                <div className="grid grid-cols-1 sm:grid-cols-12">
+                  {/* Primary Client Identity */}
+                  <div className="sm:col-span-7 p-5 sm:p-6 flex flex-col justify-center space-y-2">
+                    <div className="text-[11px] font-semibold tracking-[0.14em] uppercase text-[#99793D]">
+                      Prepared For
+                    </div>
+                    <h2 className="font-brand text-[28px] sm:text-[32px] font-bold text-[#003371] leading-[1.12] tracking-tight break-words">
+                      {quote.customerName || 'Valued Customer'}
+                    </h2>
+                    <div className="w-12 h-px bg-[#B08E4D]/70" />
+                    {(quote.siteName || quote.customerAddress) && (
+                      <div className="space-y-0.5 pt-0.5">
+                        {quote.siteName && (
+                          <div className="text-[13px] font-semibold text-slate-800">
+                            {quote.siteName}
+                          </div>
+                        )}
+                        {quote.customerAddress && (
+                          <div className="text-xs text-slate-600 max-w-md leading-relaxed">
+                            {quote.customerAddress}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Structured Client Contact & Proposal Reference */}
+                  <div className="sm:col-span-5 border-t sm:border-t-0 sm:border-l border-slate-200 bg-white divide-y divide-slate-100">
+                    {quote.customerPhone && (
+                      <div className="px-5 py-3 flex items-center justify-between gap-3">
+                        <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                          Mobile
+                        </span>
+                        <span className="font-mono text-[14px] font-semibold text-[#003371] tabular-nums tracking-wide text-right">
+                          {quote.customerPhone}
+                        </span>
+                      </div>
+                    )}
+                    {quote.customerEmail && (
+                      <div className="px-5 py-2.5 flex items-center justify-between gap-3">
+                        <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                          Email
+                        </span>
+                        <span className="text-xs font-medium text-slate-800 truncate text-right">
+                          {quote.customerEmail}
+                        </span>
+                      </div>
+                    )}
+                    <div className="px-5 py-2.5 flex items-center justify-between gap-3">
+                      <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                        Quote No.
+                      </span>
+                      <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums text-right">
+                        {quote.quoteNumber}
+                      </span>
+                    </div>
+                    <div className="px-5 py-2.5 flex items-center justify-between gap-3">
+                      <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                        Date
+                      </span>
+                      <span className="font-mono text-xs font-medium text-slate-700 tabular-nums text-right">
+                        {quote.quoteDate}
+                      </span>
+                    </div>
+                    <div className="px-5 py-2.5 flex items-center justify-between gap-3">
+                      <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                        Validity
+                      </span>
+                      <span className="text-xs font-semibold text-slate-800 tabular-nums text-right">
+                        {quote.validityDays} Days
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                {quote.siteName && <div className="font-medium text-slate-700">{quote.siteName}</div>}
-                {quote.customerAddress && (
-                  <div className="text-slate-600 max-w-md leading-relaxed">{quote.customerAddress}</div>
-                )}
-                {quote.customerPhone && (
-                  <div className="font-mono text-slate-700">Ph: {quote.customerPhone}</div>
-                )}
-                {quote.customerEmail && (
-                  <div className="text-slate-700">Email: {quote.customerEmail}</div>
-                )}
-              </div>
+              </section>
 
               <div className="text-[13px] leading-[1.85] text-slate-700 whitespace-pre-line pt-4 max-w-3xl">
                 {settings.coverLetter}
@@ -690,26 +822,32 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
             </div>
           </header>
 
-          <div className="py-2 px-3 bg-[#F7F9FC] border-b border-slate-200 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[11px] text-slate-700">
-            <span>
-              Quote No.: <strong className="font-mono text-[#003371]">{quote.quoteNumber}</strong>
-            </span>
-            <span className="text-slate-300">/</span>
-            <span>
-              Customer Name: <strong className="text-slate-900">{quote.customerName || 'Valued Customer'}</strong>
-            </span>
-            {quote.customerEmail && (
-              <>
-                <span className="text-slate-300">/</span>
-                <span>
-                  Email: <strong className="text-slate-900">{quote.customerEmail}</strong>
-                </span>
-              </>
-            )}
-            <span className="text-slate-300">/</span>
-            <span>
-              Date: <strong className="font-mono text-slate-900">{quote.quoteDate}</strong>
-            </span>
+          <div className="py-2.5 px-4 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-slate-600">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="text-slate-500">Prepared for</span>
+              <span className="font-semibold text-[#003371]">
+                {quote.customerName || 'Valued Customer'}
+              </span>
+              {quote.customerPhone && (
+                <>
+                  <span className="text-slate-300" aria-hidden="true">·</span>
+                  <span className="font-mono font-medium text-slate-800 tabular-nums">
+                    {quote.customerPhone}
+                  </span>
+                </>
+              )}
+              {quote.customerEmail && (
+                <>
+                  <span className="text-slate-300" aria-hidden="true">·</span>
+                  <span className="text-slate-700">{quote.customerEmail}</span>
+                </>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-mono font-semibold text-[#003371]">{quote.quoteNumber}</span>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="font-mono text-slate-700 tabular-nums">{quote.quoteDate}</span>
+            </div>
           </div>
 
           {/* Stacked Window Specification Cards (matching reference EvA grid) */}
@@ -860,43 +998,137 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
                             <div className="px-2.5 py-1.5 bg-[#E6EDF5] border-b border-slate-300 font-bold text-slate-900">
                               Profile
                             </div>
-                            <div className="px-2.5 py-2 space-y-1 text-[11px] text-slate-700 leading-snug">
-                              {item.profileBrand && (
+                            <div className="px-2.5 py-2 space-y-2 text-[11px] text-slate-700 leading-snug">
+                              {(() => {
+                                const pf = getProfileFinish(item.frameColor);
+                                const gf = getGlassFinish(item.glassType);
+                                return (
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setZoomedVisual({
+                                          title: `${pf.name} Profile`,
+                                          eyebrow: `${pf.sourceLabel} · ${pf.finishType}`,
+                                          imageUrl: pf.imageUrl,
+                                          description: pf.description,
+                                        })
+                                      }
+                                      className="group border border-slate-200 rounded bg-white p-1 flex flex-col items-center text-center hover:border-[#003371] transition-colors"
+                                      title={`Tap to enlarge ${pf.name} texture`}
+                                    >
+                                      <img
+                                        src={pf.imageUrl}
+                                        alt={`${pf.name} uPVC profile`}
+                                        referrerPolicy="no-referrer"
+                                        className="w-12 h-12 object-contain"
+                                      />
+                                      <span className="text-[9px] font-semibold text-slate-800 group-hover:text-[#003371] leading-tight mt-0.5 line-clamp-1">
+                                        {pf.shortLabel}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setZoomedVisual({
+                                          title: gf.name,
+                                          eyebrow: `${gf.categoryLabel} · ${gf.thicknessLabel}`,
+                                          imageUrl: gf.imageUrl,
+                                          description: gf.description,
+                                        })
+                                      }
+                                      className="group border border-slate-200 rounded bg-white p-1 flex flex-col items-center text-center hover:border-[#003371] transition-colors"
+                                      title={`Tap to enlarge ${gf.name}`}
+                                    >
+                                      <img
+                                        src={gf.imageUrl}
+                                        alt={gf.name}
+                                        referrerPolicy="no-referrer"
+                                        className="w-12 h-12 object-contain"
+                                      />
+                                      <span className="text-[9px] font-semibold text-slate-800 group-hover:text-[#003371] leading-tight mt-0.5 line-clamp-1">
+                                        {gf.shortLabel}
+                                      </span>
+                                    </button>
+                                  </div>
+                                );
+                              })()}
+                              <div className="space-y-1">
+                                {item.profileBrand && (
+                                  <div>
+                                    <span className="font-semibold text-slate-900">Profile Brand :</span>{' '}
+                                    <span className="font-semibold text-[#003371]">{item.profileBrand.toUpperCase()}</span>
+                                  </div>
+                                )}
                                 <div>
-                                  <span className="font-semibold text-slate-900">Profile Brand :</span>{' '}
-                                  <span className="font-semibold text-[#003371]">{item.profileBrand.toUpperCase()}</span>
+                                  <span className="font-semibold text-slate-900">Profile Color :</span>{' '}
+                                  {fm.label.toUpperCase()}
                                 </div>
-                              )}
-                              <div>
-                                <span className="font-semibold text-slate-900">Profile Color :</span>{' '}
-                                {fm.label.toUpperCase()}
-                              </div>
-                              <div>
-                                <span className="font-semibold text-slate-900">Mesh Type :</span>{' '}
-                                {item.hasMesh ? 'Yes (Mosquito Mesh)' : 'No'}
-                              </div>
-                              <div>
-                                <span className="font-semibold text-slate-900">Series :</span>{' '}
-                                {sm.shortLabel} ({sm.tracksLabel})
-                              </div>
-                              {features.length > 0 && (
                                 <div>
-                                  <span className="font-semibold text-slate-900">Features :</span>{' '}
-                                  {features.join(', ')}
+                                  <span className="font-semibold text-slate-900">Mesh Type :</span>{' '}
+                                  {item.hasMesh ? 'Yes (Mosquito Mesh)' : 'No'}
                                 </div>
-                              )}
+                                <div>
+                                  <span className="font-semibold text-slate-900">Series :</span>{' '}
+                                  {sm.shortLabel} ({sm.tracksLabel})
+                                </div>
+                                {features.length > 0 && (
+                                  <div>
+                                    <span className="font-semibold text-slate-900">Features :</span>{' '}
+                                    {features.join(', ')}
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           </div>
                           <div className="flex flex-col">
                             <div className="px-2.5 py-1.5 bg-[#E6EDF5] border-b border-slate-300 font-bold text-slate-900">
                               Accessories
                             </div>
-                            <div className="px-2.5 py-2 text-[11px] text-slate-700 leading-snug">
-                              {item.hardwareSpec && item.hardwareSpec.trim() ? (
-                                <span>{item.hardwareSpec}</span>
-                              ) : (
-                                <span className="text-slate-400 italic">Not specified</span>
-                              )}
+                            <div className="px-2.5 py-2 text-[11px] text-slate-700 leading-snug space-y-2">
+                              {(() => {
+                                const matchedHw = getMatchedHardwareItems(item.hardwareSpec);
+                                if (!item.hardwareSpec || !item.hardwareSpec.trim()) {
+                                  return <span className="text-slate-400 italic">Not specified</span>;
+                                }
+                                return (
+                                  <>
+                                    {matchedHw.length > 0 && (
+                                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                                        {matchedHw.map((hw) => (
+                                          <button
+                                            key={hw.id}
+                                            type="button"
+                                            onClick={() =>
+                                              setZoomedVisual({
+                                                title: hw.name,
+                                                eyebrow: `${hw.categoryLabel} · ${hw.bestFor}`,
+                                                imageUrl: hw.imageUrl,
+                                                description: hw.description,
+                                              })
+                                            }
+                                            className="group border border-slate-200 rounded bg-white p-1 flex flex-col items-center text-center hover:border-[#003371] transition-colors"
+                                            title={`Tap to enlarge ${hw.name}`}
+                                          >
+                                            <img
+                                              src={hw.imageUrl}
+                                              alt={hw.name}
+                                              referrerPolicy="no-referrer"
+                                              className="w-12 h-12 object-contain"
+                                            />
+                                            <span className="text-[9px] font-semibold text-slate-800 group-hover:text-[#003371] leading-tight mt-0.5 line-clamp-2">
+                                              {hw.shortLabel}
+                                            </span>
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                    <div className="text-[10.5px] text-slate-700 leading-snug">
+                                      {item.hardwareSpec}
+                                    </div>
+                                  </>
+                                );
+                              })()}
                             </div>
                           </div>
                         </div>
@@ -1215,7 +1447,7 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
                 <div>
                   <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#99793D] tracking-[0.12em]">
                     <Wrench className="w-3.5 h-3.5" />
-                    <span>HARDWARE SCHEDULE INCLUDED IN THIS QUOTE</span>
+                    <span>3D PROFILE, GLASS & HARDWARE VISUAL GUIDE</span>
                   </div>
                   <h2 className="font-brand text-2xl font-bold text-[#003371] mt-0.5">
                     {settings.companyName}
@@ -1227,6 +1459,114 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
                 <div className="mt-0.5">Date: {quote.quoteDate}</div>
               </div>
             </header>
+
+            {usedProfileFinishes.length > 0 && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#003371]">
+                    Selected uPVC Profile Textures (ProMax Finish Reference)
+                  </h3>
+                  <span className="no-print text-[11px] text-slate-500">
+                    Tap any photo to zoom
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {usedProfileFinishes.map(({ item: pf, codes }) => (
+                    <button
+                      key={pf.id}
+                      type="button"
+                      onClick={() =>
+                        setZoomedVisual({
+                          title: `${pf.name} Profile`,
+                          eyebrow: `${pf.sourceLabel} · ${pf.finishType}`,
+                          imageUrl: pf.imageUrl,
+                          description: pf.description,
+                        })
+                      }
+                      className="text-left border border-slate-200 rounded-lg p-3 bg-white hover:border-[#003371] transition-colors flex flex-col gap-2"
+                    >
+                      <div className="w-full h-36 bg-white rounded-md border border-slate-100 flex items-center justify-center p-2 overflow-hidden">
+                        <img
+                          src={pf.imageUrl}
+                          alt={`${pf.name} uPVC profile`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="space-y-1 flex-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#99793D]">
+                          {pf.sourceLabel} · {pf.finishType}
+                        </div>
+                        <div className="text-sm font-bold text-[#003371] leading-tight">
+                          {pf.name}
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          {pf.description}
+                        </p>
+                      </div>
+                      <div className="pt-2 border-t border-slate-100 text-[11px] font-mono text-slate-700">
+                        <span className="font-sans font-semibold text-slate-500">Windows: </span>
+                        {codes.join(', ')}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {usedGlassFinishes.length > 0 && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#003371]">
+                    Selected Glass Colours & Glazing (3D Visual Guide)
+                  </h3>
+                  <span className="no-print text-[11px] text-slate-500">
+                    Tap any photo to zoom
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {usedGlassFinishes.map(({ item: gf, codes }) => (
+                    <button
+                      key={gf.id}
+                      type="button"
+                      onClick={() =>
+                        setZoomedVisual({
+                          title: gf.name,
+                          eyebrow: `${gf.categoryLabel} · ${gf.thicknessLabel}`,
+                          imageUrl: gf.imageUrl,
+                          description: gf.description,
+                        })
+                      }
+                      className="text-left border border-slate-200 rounded-lg p-3 bg-white hover:border-[#003371] transition-colors flex flex-col gap-2"
+                    >
+                      <div className="w-full h-36 bg-white rounded-md border border-slate-100 flex items-center justify-center p-2 overflow-hidden">
+                        <img
+                          src={gf.imageUrl}
+                          alt={gf.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="space-y-1 flex-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#99793D]">
+                          {gf.categoryLabel} · {gf.thicknessLabel}
+                        </div>
+                        <div className="text-sm font-bold text-[#003371] leading-tight">
+                          {gf.name}
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          {gf.description}
+                        </p>
+                      </div>
+                      <div className="pt-2 border-t border-slate-100 text-[11px] font-mono text-slate-700">
+                        <span className="font-sans font-semibold text-slate-500">Windows: </span>
+                        {codes.join(', ')}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {filledHardware.length > 0 && (
               <div className="border border-slate-200 rounded-md overflow-hidden">
@@ -1250,6 +1590,60 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {usedHardwareCatalog.length > 0 && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#003371]">
+                    Selected Locks, Handles & Hardware (3D Visual Guide)
+                  </h3>
+                  <span className="no-print text-[11px] text-slate-500">
+                    Tap any photo to zoom
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {usedHardwareCatalog.map(({ item: hw, codes }) => (
+                    <button
+                      key={hw.id}
+                      type="button"
+                      onClick={() =>
+                        setZoomedVisual({
+                          title: hw.name,
+                          eyebrow: `${hw.categoryLabel} · ${hw.bestFor}`,
+                          imageUrl: hw.imageUrl,
+                          description: hw.description,
+                        })
+                      }
+                      className="text-left border border-slate-200 rounded-lg p-3 bg-white hover:border-[#003371] transition-colors flex flex-col gap-2"
+                    >
+                      <div className="w-full h-36 bg-white rounded-md border border-slate-100 flex items-center justify-center p-2 overflow-hidden">
+                        <img
+                          src={hw.imageUrl}
+                          alt={hw.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="space-y-1 flex-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#99793D]">
+                          {hw.categoryLabel} · {hw.bestFor}
+                        </div>
+                        <div className="text-sm font-bold text-[#003371] leading-tight">
+                          {hw.name}
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          {hw.description}
+                        </p>
+                      </div>
+                      <div className="pt-2 border-t border-slate-100 text-[11px] font-mono text-slate-700">
+                        <span className="font-sans font-semibold text-slate-500">Windows: </span>
+                        {codes.join(', ')}
+                      </div>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1283,6 +1677,50 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
           </article>
         )}
       </div>
+
+      {/* Full-size 3D Material & Hardware Close-Up Lightbox */}
+      {zoomedVisual && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={zoomedVisual.title}
+          onClick={() => setZoomedVisual(null)}
+        >
+          <div
+            className="bg-white rounded-xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-[#003371] text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                  {zoomedVisual.eyebrow}
+                </div>
+                <h3 className="text-sm font-bold truncate">{zoomedVisual.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedVisual(null)}
+                className="p-1 rounded-md hover:bg-white/15 transition-colors shrink-0"
+                aria-label="Close preview"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 bg-white flex flex-col items-center gap-3">
+              <img
+                src={zoomedVisual.imageUrl}
+                alt={zoomedVisual.title}
+                referrerPolicy="no-referrer"
+                className="w-full max-h-72 object-contain"
+              />
+              <p className="text-xs text-slate-600 text-center leading-relaxed">
+                {zoomedVisual.description}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

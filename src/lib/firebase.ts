@@ -374,8 +374,25 @@ export async function saveQuotationWithItems(
   const quotePath = `users/${uid}/quotations/${quote.id}`;
   const quoteRef = doc(db, 'users', uid, 'quotations', quote.id);
 
+  let effectiveIsExisting = isExisting;
+  let effectivePrevItemIds = previousItemIds;
+  let currentPath = quotePath;
+  let currentOp: OperationType = isExisting ? OperationType.UPDATE : OperationType.CREATE;
+
   try {
-    const batch = writeBatch(db);
+    if (!effectiveIsExisting) {
+      currentOp = OperationType.GET;
+      const existingSnap = await getDoc(quoteRef);
+      if (existingSnap.exists()) {
+        effectiveIsExisting = true;
+        const existingItems = await loadQuotationItems(uid, quote.id);
+        effectivePrevItemIds = existingItems.map((i) => i.id);
+      }
+    }
+
+    currentOp = effectiveIsExisting ? OperationType.UPDATE : OperationType.CREATE;
+    currentPath = quotePath;
+
     const quotePayloadBase = {
       quoteNumber: sanitizeQuoteNumber(quote.quoteNumber),
       customerName: clampString(quote.customerName, 120) || 'Customer',
@@ -405,10 +422,10 @@ export async function saveQuotationWithItems(
       updatedAt: serverTimestamp(),
     };
 
-    if (isExisting) {
-      batch.update(quoteRef, quotePayloadBase);
+    if (effectiveIsExisting) {
+      await updateDoc(quoteRef, quotePayloadBase);
     } else {
-      batch.set(quoteRef, {
+      await setDoc(quoteRef, {
         ...quotePayloadBase,
         ownerId: uid,
         status: 'draft',
@@ -417,63 +434,72 @@ export async function saveQuotationWithItems(
     }
 
     const currentItemIds = new Set(items.map((it) => it.id));
-    for (const oldId of previousItemIds) {
-      if (!currentItemIds.has(oldId)) {
-        batch.delete(doc(db, 'users', uid, 'quotations', quote.id, 'items', oldId));
+    const hasDeletions = effectivePrevItemIds.some((oldId) => !currentItemIds.has(oldId));
+
+    if (items.length > 0 || hasDeletions) {
+      currentPath = `${quotePath}/items`;
+      currentOp = OperationType.WRITE;
+      const batch = writeBatch(db);
+      for (const oldId of effectivePrevItemIds) {
+        if (!currentItemIds.has(oldId)) {
+          batch.delete(doc(db, 'users', uid, 'quotations', quote.id, 'items', oldId));
+        }
       }
+
+      const prevSet = new Set(effectivePrevItemIds);
+      items.forEach((item, index) => {
+        const itemRef = doc(db, 'users', uid, 'quotations', quote.id, 'items', item.id);
+        const itemBase = {
+          sortOrder: clampNumber(index, 0, 500),
+          code: clampString(item.code, 20) || `W${index + 1}`,
+          location: clampString(item.location, 80),
+          windowType: item.windowType,
+          profileBrand: clampString(item.profileBrand, 80),
+          profileSeries: item.profileSeries || '80-series',
+          widthMm: Math.round(clampNumber(item.widthMm, 200, 10000)),
+          heightMm: Math.round(clampNumber(item.heightMm, 200, 6000)),
+          displayUnit: item.displayUnit || 'ft',
+          frameColor: item.frameColor || 'white',
+          glassType: item.glassType || 'clear-5mm',
+          glassSpec: clampString(item.glassSpec, 140),
+          hardwareSpec: clampString(item.hardwareSpec, 200),
+          hasMesh: Boolean(item.hasMesh),
+          hasGrill: Boolean(item.hasGrill),
+          hasTopFixed: Boolean(item.hasTopFixed),
+          topFixedMm: Math.round(clampNumber(item.topFixedMm, 0, 2500)),
+          hasBottomFixed: Boolean(item.hasBottomFixed),
+          bottomFixedMm: Math.round(clampNumber(item.bottomFixedMm, 0, 2500)),
+          hasExhaustCutout: Boolean(item.hasExhaustCutout),
+          openDirection: item.openDirection || 'both',
+          quantity: Math.round(clampNumber(item.quantity, 1, 500)),
+          areaSqFt: clampNumber(item.areaSqFt, 0, 1000),
+          ratePerSqFt: clampNumber(item.ratePerSqFt, 0, 10000),
+          meshAddonSqFt: clampNumber(item.meshAddonSqFt, 0, 2000),
+          grillAddonSqFt: clampNumber(item.grillAddonSqFt, 0, 2000),
+          exhaustFlatCharge: Math.round(clampNumber(item.exhaustFlatCharge ?? 0, 0, 25000)),
+          lineTotal: Math.round(clampNumber(item.lineTotal, 0, 50000000)),
+          remarks: clampString(item.remarks, 200),
+          updatedAt: serverTimestamp(),
+        };
+
+        if (effectiveIsExisting && prevSet.has(item.id)) {
+          batch.update(itemRef, itemBase);
+        } else {
+          batch.set(itemRef, {
+            ...itemBase,
+            ownerId: uid,
+            quoteId: quote.id,
+            createdAt: serverTimestamp(),
+          });
+        }
+      });
+
+      await batch.commit();
     }
 
-    const prevSet = new Set(previousItemIds);
-    items.forEach((item, index) => {
-      const itemRef = doc(db, 'users', uid, 'quotations', quote.id, 'items', item.id);
-      const itemBase = {
-        sortOrder: clampNumber(index, 0, 500),
-        code: clampString(item.code, 20) || `W${index + 1}`,
-        location: clampString(item.location, 80),
-        windowType: item.windowType,
-        profileBrand: clampString(item.profileBrand, 80),
-        profileSeries: item.profileSeries || '80-series',
-        widthMm: Math.round(clampNumber(item.widthMm, 200, 10000)),
-        heightMm: Math.round(clampNumber(item.heightMm, 200, 6000)),
-        displayUnit: item.displayUnit,
-        frameColor: item.frameColor,
-        glassType: item.glassType,
-        glassSpec: clampString(item.glassSpec, 140),
-        hardwareSpec: clampString(item.hardwareSpec, 200),
-        hasMesh: Boolean(item.hasMesh),
-        hasGrill: Boolean(item.hasGrill),
-        hasTopFixed: Boolean(item.hasTopFixed),
-        topFixedMm: Math.round(clampNumber(item.topFixedMm, 0, 2500)),
-        hasBottomFixed: Boolean(item.hasBottomFixed),
-        bottomFixedMm: Math.round(clampNumber(item.bottomFixedMm, 0, 2500)),
-        hasExhaustCutout: Boolean(item.hasExhaustCutout),
-        openDirection: item.openDirection,
-        quantity: Math.round(clampNumber(item.quantity, 1, 500)),
-        areaSqFt: clampNumber(item.areaSqFt, 0, 1000),
-        ratePerSqFt: clampNumber(item.ratePerSqFt, 0, 10000),
-        meshAddonSqFt: clampNumber(item.meshAddonSqFt, 0, 2000),
-        grillAddonSqFt: clampNumber(item.grillAddonSqFt, 0, 2000),
-        exhaustFlatCharge: Math.round(clampNumber(item.exhaustFlatCharge ?? 0, 0, 25000)),
-        lineTotal: Math.round(clampNumber(item.lineTotal, 0, 50000000)),
-        remarks: clampString(item.remarks, 200),
-        updatedAt: serverTimestamp(),
-      };
-
-      if (isExisting && prevSet.has(item.id)) {
-        batch.update(itemRef, itemBase);
-      } else {
-        batch.set(itemRef, {
-          ...itemBase,
-          ownerId: uid,
-          quoteId: quote.id,
-          createdAt: serverTimestamp(),
-        });
-      }
-    });
-
-    await batch.commit();
-
-    if (!isExisting && sessionPayments.length > 0) {
+    if (!effectiveIsExisting && sessionPayments.length > 0) {
+      currentPath = `${quotePath}/payments`;
+      currentOp = OperationType.CREATE;
       const payBatch = writeBatch(db);
       sessionPayments.forEach((payment) => {
         const payRef = doc(db, 'users', uid, 'quotations', quote.id, 'payments', payment.id);
@@ -494,7 +520,7 @@ export async function saveQuotationWithItems(
       await payBatch.commit();
     }
   } catch (error) {
-    handleFirestoreError(error, isExisting ? OperationType.UPDATE : OperationType.CREATE, quotePath);
+    handleFirestoreError(error, currentOp, currentPath);
   }
 }
 

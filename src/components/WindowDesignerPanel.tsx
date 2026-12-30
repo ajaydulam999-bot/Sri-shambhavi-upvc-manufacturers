@@ -1,10 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Minus, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
-  FRAME_COLORS,
   GLASS_SPEC_PRESETS,
   GLASS_TYPES,
-  HARDWARE_SPEC_PRESETS,
   PROFILE_BRAND_PRESETS,
   PROFILE_SERIES,
   ROOM_PRESETS,
@@ -28,6 +26,20 @@ import {
   type QuotationItem,
   type WindowType,
 } from '../types';
+import {
+  EXTRA_HARDWARE_CHIPS,
+  HARDWARE_CATALOG,
+  getMatchedHardwareItems,
+  getRecommendedHardwareSpec,
+  isHardwareItemSelected,
+  toggleHardwareItemInSpec,
+} from '../lib/hardwareCatalog';
+import {
+  GLASS_FINISH_CATALOG,
+  PROFILE_FINISH_CATALOG,
+  getGlassFinish,
+  getProfileFinish,
+} from '../lib/materialCatalog';
 import { WindowDesignSVG } from './WindowDesignSVG';
 
 interface WindowDesignerPanelProps {
@@ -48,41 +60,74 @@ const CATEGORIES: ('All' | 'Windows' | 'Doors' | 'Special')[] = [
   'Special',
 ];
 
+function getCodePrefixForType(windowType: WindowType): string {
+  const meta = getWindowMeta(windowType);
+  if (meta.category === 'Doors') return 'D';
+  if (windowType === 'top-hung') return 'V';
+  if (windowType === 'louver-partition') return 'P';
+  return 'W';
+}
+
+function getNextWindowCode(items: QuotationItem[], windowType: WindowType): string {
+  const prefix = getCodePrefixForType(windowType);
+  const usedNums = items
+    .map((it) => {
+      const m = it.code.trim().toUpperCase().match(new RegExp(`^${prefix}(\\d+)$`));
+      return m ? Number(m[1]) : 0;
+    })
+    .filter((n) => n > 0);
+  const nextNum = usedNums.length > 0 ? Math.max(...usedNums) + 1 : 1;
+  return `${prefix}${nextNum}`;
+}
+
 function createDraft(
   nextIndex: number,
   quoteId: string,
   ownerId: string,
   unit: DisplayUnit = 'ft',
-  series: ProfileSeries = '80-series'
+  series: ProfileSeries = '80-series',
+  carry?: {
+    code?: string;
+    windowType?: WindowType;
+    profileBrand?: string;
+    frameColor?: FrameColor;
+    glassType?: GlassType;
+    glassSpec?: string;
+    hasGrill?: boolean;
+    autoHardware?: boolean;
+  }
 ): Omit<
   QuotationItem,
   'areaSqFt' | 'ratePerSqFt' | 'meshAddonSqFt' | 'grillAddonSqFt' | 'exhaustFlatCharge' | 'lineTotal'
 > {
+  const wt = carry?.windowType ?? 'sliding-3';
+  const meta = getWindowMeta(wt);
+  const gt = carry?.glassType ?? 'clear-5mm';
   return {
     id: makeSafeId('item'),
     ownerId,
     quoteId,
     sortOrder: nextIndex,
-    code: `W${nextIndex + 1}`,
+    code: carry?.code ?? `W${nextIndex + 1}`,
     location: 'Living Room',
-    windowType: 'sliding-3',
-    profileBrand: '',
+    windowType: wt,
+    profileBrand: carry?.profileBrand ?? '',
     profileSeries: series,
-    widthMm: 1500,
-    heightMm: 1200,
+    widthMm: meta.defaultWidthMm,
+    heightMm: meta.defaultHeightMm,
     displayUnit: unit,
-    frameColor: 'white',
-    glassType: 'clear-5mm',
-    glassSpec: 'Clear Float Glass (5mm)',
-    hardwareSpec: '',
-    hasMesh: true,
-    hasGrill: false,
-    hasTopFixed: false,
+    frameColor: carry?.frameColor ?? 'white',
+    glassType: gt,
+    glassSpec: carry?.glassSpec ?? getGlassMeta(gt).label,
+    hardwareSpec: carry?.autoHardware !== false ? getRecommendedHardwareSpec(wt) : '',
+    hasMesh: wt === 'sliding-3' || wt === 'sliding-2-5' ? true : meta.supportsMesh,
+    hasGrill: carry?.hasGrill ?? false,
+    hasTopFixed: wt === 'sliding-fixed-top',
     topFixedMm: 350,
-    hasBottomFixed: false,
+    hasBottomFixed: wt === 'sliding-fixed-bottom',
     bottomFixedMm: 400,
     hasExhaustCutout: false,
-    openDirection: 'both',
+    openDirection: meta.category === 'Doors' || wt === 'casement-1' ? 'left' : 'both',
     quantity: 1,
     remarks: '',
   };
@@ -100,11 +145,29 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'All' | 'Windows' | 'Doors' | 'Special'>('All');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [autoHardware, setAutoHardware] = useState<boolean>(true);
   const [customRate, setCustomRate] = useState<string>('');
   const [customMeshRate, setCustomMeshRate] = useState<string>('');
   const [customGrillRate, setCustomGrillRate] = useState<string>('');
   const [customExhaustFlat, setCustomExhaustFlat] = useState<string>('');
-  const [draft, setDraft] = useState(() => createDraft(items.length, quoteId, ownerId, 'ft', '80-series'));
+  const [draft, setDraft] = useState(() => {
+    const last = items[items.length - 1];
+    return createDraft(
+      items.length,
+      quoteId,
+      ownerId,
+      last?.displayUnit ?? 'ft',
+      last?.profileSeries ?? '80-series',
+      {
+        code: getNextWindowCode(items, 'sliding-3'),
+        profileBrand: last?.profileBrand ?? '',
+        frameColor: last?.frameColor ?? 'white',
+        glassType: last?.glassType ?? 'clear-5mm',
+        glassSpec: last?.glassSpec ?? getGlassMeta('clear-5mm').label,
+        autoHardware: true,
+      }
+    );
+  });
   const [widthText, setWidthText] = useState(() => toDisplayValue(1500, 'ft'));
   const [heightText, setHeightText] = useState(() => toDisplayValue(1200, 'ft'));
 
@@ -144,10 +207,7 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
     const meta = getWindowMeta(type);
     const nextW = editingId ? draft.widthMm : meta.defaultWidthMm;
     const nextH = editingId ? draft.heightMm : meta.defaultHeightMm;
-    const isDoor = meta.category === 'Doors';
-    const nextCode = editingId
-      ? draft.code
-      : `${isDoor ? 'D' : type === 'top-hung' ? 'V' : 'W'}${items.length + 1}`;
+    const nextCode = editingId ? draft.code : getNextWindowCode(items, type);
 
     setDraft((prev) => ({
       ...prev,
@@ -155,10 +215,19 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
       code: nextCode,
       widthMm: nextW,
       heightMm: nextH,
-      hasMesh: type === 'sliding-3' || type === 'sliding-2-5' ? true : meta.supportsMesh ? prev.hasMesh : false,
+      hasMesh:
+        type === 'sliding-3' || type === 'sliding-2-5'
+          ? true
+          : meta.supportsMesh
+          ? prev.hasMesh
+          : false,
       hasExhaustCutout: meta.supportsExhaust ? prev.hasExhaustCutout : false,
-      hasTopFixed: type === 'sliding-fixed-top' ? true : prev.hasTopFixed,
-      hasBottomFixed: type === 'sliding-fixed-bottom' ? true : prev.hasBottomFixed,
+      hasTopFixed: editingId ? prev.hasTopFixed : type === 'sliding-fixed-top',
+      hasBottomFixed: editingId ? prev.hasBottomFixed : type === 'sliding-fixed-bottom',
+      hardwareSpec:
+        !editingId && autoHardware
+          ? getRecommendedHardwareSpec(type)
+          : prev.hardwareSpec,
     }));
     syncDraftDimensions(nextW, nextH, draft.displayUnit);
   };
@@ -187,7 +256,16 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
   };
 
   const handleResetDraft = () => {
-    const fresh = createDraft(items.length, quoteId, ownerId, draft.displayUnit, draft.profileSeries);
+    const fresh = createDraft(items.length, quoteId, ownerId, draft.displayUnit, draft.profileSeries, {
+      code: getNextWindowCode(items, draft.windowType),
+      windowType: draft.windowType,
+      profileBrand: draft.profileBrand,
+      frameColor: draft.frameColor,
+      glassType: draft.glassType,
+      glassSpec: draft.glassSpec,
+      hasGrill: draft.hasGrill,
+      autoHardware,
+    });
     setEditingId(null);
     setCustomRate('');
     setCustomMeshRate('');
@@ -205,7 +283,7 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
       quoteId,
       ownerId,
       sortOrder: editingId ? draft.sortOrder : items.length,
-      code: draft.code.trim() || `W${items.length + 1}`,
+      code: draft.code.trim() || getNextWindowCode(items, draft.windowType),
       location: draft.location.trim() || 'Room',
       areaSqFt: pricing.actualAreaSqFt,
       ratePerSqFt: pricing.ratePerSqFt,
@@ -217,13 +295,29 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
 
     onAddOrUpdateItem(itemToSave, Boolean(editingId));
 
-    const nextIdx = editingId ? items.length : items.length + 1;
-    const nextDraft = createDraft(nextIdx, quoteId, ownerId, draft.displayUnit, draft.profileSeries);
+    // Automatically carry forward brand, series, profile color, glass, grill & custom rates
+    // to the next window so the user never has to re-enter them repeatedly!
+    const projectedItems = editingId
+      ? items.map((it) => (it.id === itemToSave.id ? itemToSave : it))
+      : [...items, itemToSave];
+    const nextDraft = createDraft(
+      projectedItems.length,
+      quoteId,
+      ownerId,
+      draft.displayUnit,
+      draft.profileSeries,
+      {
+        code: getNextWindowCode(projectedItems, draft.windowType),
+        windowType: draft.windowType,
+        profileBrand: draft.profileBrand,
+        frameColor: draft.frameColor,
+        glassType: draft.glassType,
+        glassSpec: draft.glassSpec,
+        hasGrill: draft.hasGrill,
+        autoHardware,
+      }
+    );
     setEditingId(null);
-    setCustomRate('');
-    setCustomMeshRate('');
-    setCustomGrillRate('');
-    setCustomExhaustFlat('');
     setDraft(nextDraft);
     syncDraftDimensions(nextDraft.widthMm, nextDraft.heightMm, nextDraft.displayUnit);
   };
@@ -659,54 +753,126 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
               </p>
             </div>
 
-            {/* Frame Finish */}
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                uPVC Frame Color · <span className="text-slate-800 font-medium">{frameMeta.label}</span>
-              </label>
-              <div className="grid grid-cols-5 gap-2">
-                {FRAME_COLORS.map((fc) => {
-                  const active = draft.frameColor === fc.id;
+            {/* Frame Finish (Real ProMax uPVC Laminated Textures) */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-slate-600">
+                  uPVC Profile Color & Texture ·{' '}
+                  <span className="text-[#003371] font-semibold">{frameMeta.label}</span>
+                </label>
+                <span className="text-[10px] font-medium text-[#99793D] shrink-0">
+                  ProMax uPVC Finish
+                </span>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                {PROFILE_FINISH_CATALOG.map((pf) => {
+                  const active = draft.frameColor === pf.id;
                   return (
                     <button
-                      key={fc.id}
+                      key={pf.id}
                       type="button"
                       onClick={() =>
-                        setDraft((p) => ({ ...p, frameColor: fc.id as FrameColor }))
+                        setDraft((p) => ({ ...p, frameColor: pf.id as FrameColor }))
                       }
-                      title={fc.label}
-                      className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-colors ${
+                      title={`${pf.name} — ${pf.finishType}`}
+                      className={`relative flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-all ${
                         active
-                          ? 'border-[#003371] bg-[#003371]/[0.05]'
-                          : 'border-slate-200 hover:border-slate-300'
+                          ? 'border-[#003371] bg-[#003371]/[0.05] ring-1 ring-[#003371]/30'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
                       }`}
                     >
-                      <span
-                        className="w-7 h-7 rounded-md border flex items-center justify-center"
-                        style={{ backgroundColor: fc.swatch, borderColor: fc.border }}
-                      >
-                        {active && (
-                          <Check
-                            className={`w-3.5 h-3.5 ${
-                              fc.id === 'white' ? 'text-[#003371]' : 'text-white'
-                            }`}
-                          />
-                        )}
+                      {active && (
+                        <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#003371] text-white flex items-center justify-center shadow-sm z-10">
+                          <Check className="w-2.5 h-2.5" />
+                        </span>
+                      )}
+                      <span className="w-full aspect-square rounded-md border border-slate-100 bg-white flex items-center justify-center overflow-hidden p-0.5">
+                        <img
+                          src={pf.imageUrl}
+                          alt={`${pf.name} uPVC profile`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain"
+                        />
                       </span>
-                      <span className="text-[10px] text-slate-600 leading-tight truncate w-full text-center">
-                        {fc.label.split(' ')[0]}
+                      <span
+                        className={`text-[10px] font-semibold leading-tight truncate w-full text-center ${
+                          active ? 'text-[#003371]' : 'text-slate-800'
+                        }`}
+                      >
+                        {pf.shortLabel}
                       </span>
                     </button>
                   );
                 })}
               </div>
+              <div className="text-[10.5px] text-slate-500">
+                {getProfileFinish(draft.frameColor).finishType} ·{' '}
+                {getProfileFinish(draft.frameColor).description}
+              </div>
             </div>
 
-            {/* Glass Visual Type + Custom Glass Specification */}
+            {/* Glass Visual 3D Color Picker + Custom Glass Specification */}
             <div className="space-y-2">
-              <label className="block text-xs font-medium text-slate-600">
-                Glass Type & Exact Specification
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-slate-600">
+                  Glass Colour (3D Samples) ·{' '}
+                  <span className="text-[#003371] font-semibold">{glassMeta.shortLabel}</span>
+                </label>
+                <span className="text-[10px] text-slate-500 shrink-0">Tap to select</span>
+              </div>
+
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                {GLASS_FINISH_CATALOG.map((gf) => {
+                  const active = draft.glassType === gf.id;
+                  const addon = settings.glassUpgrades[gf.id] ?? 0;
+                  return (
+                    <button
+                      key={gf.id}
+                      type="button"
+                      onClick={() =>
+                        setDraft((p) => ({
+                          ...p,
+                          glassType: gf.id,
+                          glassSpec: gf.name,
+                        }))
+                      }
+                      title={gf.name}
+                      className={`relative text-left rounded-lg border p-1.5 transition-all flex flex-col gap-1 ${
+                        active
+                          ? 'border-[#003371] bg-[#003371]/[0.05] ring-1 ring-[#003371]/30'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      {active && (
+                        <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#003371] text-white flex items-center justify-center shadow-sm z-10">
+                          <Check className="w-2.5 h-2.5" />
+                        </span>
+                      )}
+                      <div className="w-full aspect-square max-h-16 bg-white rounded-md border border-slate-100 flex items-center justify-center overflow-hidden p-0.5">
+                        <img
+                          src={gf.imageUrl}
+                          alt={gf.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div
+                          className={`text-[10px] font-semibold leading-tight truncate ${
+                            active ? 'text-[#003371]' : 'text-slate-800'
+                          }`}
+                        >
+                          {gf.shortLabel}
+                        </div>
+                        <div className="text-[9.5px] text-slate-500 truncate leading-tight">
+                          {addon > 0 ? `+₹${addon}/sf` : gf.thicknessLabel}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
               <select
                 value={draft.glassType}
                 onChange={(e) => {
@@ -718,7 +884,7 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
                     glassSpec: meta.label,
                   }));
                 }}
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#003371]/25 focus:border-[#003371]"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#003371]/25 focus:border-[#003371]"
               >
                 {GLASS_TYPES.map((g) => {
                   const addon = settings.glassUpgrades[g.id] ?? 0;
@@ -745,32 +911,109 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
               </datalist>
             </div>
 
-            {/* Hardware Specification per Window */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+            {/* Visual 3D Hardware Picker (Locks / Handles / Rollers / Hinges) */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-medium text-slate-600">
-                  Hardware Specification (Brand / Lock / Rollers)
+                  Hardware, Locks & Handles (Auto-Matched 3D)
                 </label>
-                {draft.hardwareSpec && (
-                  <button
-                    type="button"
-                    onClick={() => setDraft((p) => ({ ...p, hardwareSpec: '' }))}
-                    className="text-[11px] text-slate-500 hover:text-slate-800"
-                  >
-                    Clear
-                  </button>
-                )}
+                <div className="flex items-center gap-3">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#003371] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoHardware}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAutoHardware(checked);
+                        if (checked && !editingId) {
+                          setDraft((p) => ({
+                            ...p,
+                            hardwareSpec: getRecommendedHardwareSpec(p.windowType),
+                          }));
+                        }
+                      }}
+                      className="accent-[#003371]"
+                    />
+                    Auto
+                  </label>
+                  {draft.hardwareSpec && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoHardware(false);
+                        setDraft((p) => ({ ...p, hardwareSpec: '' }));
+                      }}
+                      className="text-[11px] text-slate-500 hover:text-slate-800"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {HARDWARE_CATALOG.map((hw) => {
+                  const selected = isHardwareItemSelected(draft.hardwareSpec, hw);
+                  return (
+                    <button
+                      key={hw.id}
+                      type="button"
+                      onClick={() =>
+                        setDraft((p) => ({
+                          ...p,
+                          hardwareSpec: toggleHardwareItemInSpec(p.hardwareSpec, hw),
+                        }))
+                      }
+                      className={`relative text-left rounded-lg border p-2 transition-all flex flex-col gap-1.5 ${
+                        selected
+                          ? 'border-[#003371] bg-[#003371]/[0.05] ring-1 ring-[#003371]/30'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      {selected && (
+                        <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#003371] text-white flex items-center justify-center shadow-sm">
+                          <Check className="w-3 h-3" />
+                        </span>
+                      )}
+                      <div className="w-full aspect-square max-h-20 bg-white rounded-md border border-slate-100 flex items-center justify-center overflow-hidden p-1">
+                        <img
+                          src={hw.imageUrl}
+                          alt={hw.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-[#99793D] leading-tight">
+                          {hw.categoryLabel}
+                        </div>
+                        <div
+                          className={`text-[11px] font-semibold leading-tight mt-0.5 ${
+                            selected ? 'text-[#003371]' : 'text-slate-800'
+                          }`}
+                        >
+                          {hw.shortLabel}
+                        </div>
+                        <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                          {hw.bestFor}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
               <input
                 type="text"
                 maxLength={200}
                 value={draft.hardwareSpec}
                 onChange={(e) => setDraft((p) => ({ ...p, hardwareSpec: e.target.value }))}
-                placeholder="e.g., Multi-Point Lock, SS 304 Rollers, 1.5mm GI"
+                placeholder="Selected hardware or custom brand/finish (e.g., Touch Lock · Matte Black)"
                 className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#003371]/25 focus:border-[#003371]"
               />
+
               <div className="flex flex-wrap gap-1.5 pt-0.5">
-                {HARDWARE_SPEC_PRESETS.slice(0, 6).map((chip) => {
+                {EXTRA_HARDWARE_CHIPS.map((chip) => {
                   const selected = draft.hardwareSpec.toLowerCase().includes(chip.toLowerCase());
                   return (
                     <button
@@ -1086,11 +1329,61 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
                         </>
                       )}
                     </div>
-                    {item.hardwareSpec && (
-                      <p className="mt-1 text-xs text-slate-600">
-                        <span className="font-medium text-slate-700">Hardware:</span> {item.hardwareSpec}
-                      </p>
-                    )}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      {(() => {
+                        const pf = getProfileFinish(item.frameColor);
+                        const gf = getGlassFinish(item.glassType);
+                        return (
+                          <>
+                            <div
+                              className="inline-flex items-center gap-1.5 pr-2 pl-1 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] font-medium text-slate-700"
+                              title={`${pf.name} (${pf.finishType})`}
+                            >
+                              <img
+                                src={pf.imageUrl}
+                                alt={pf.name}
+                                referrerPolicy="no-referrer"
+                                className="w-6 h-6 object-contain rounded-sm bg-white"
+                              />
+                              <span>{pf.shortLabel}</span>
+                            </div>
+                            <div
+                              className="inline-flex items-center gap-1.5 pr-2 pl-1 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] font-medium text-slate-700"
+                              title={gf.name}
+                            >
+                              <img
+                                src={gf.imageUrl}
+                                alt={gf.shortLabel}
+                                referrerPolicy="no-referrer"
+                                className="w-6 h-6 object-contain rounded-sm bg-white"
+                              />
+                              <span>{gf.shortLabel}</span>
+                            </div>
+                          </>
+                        );
+                      })()}
+                      {item.hardwareSpec &&
+                        getMatchedHardwareItems(item.hardwareSpec).map((hw) => (
+                          <div
+                            key={hw.id}
+                            className="inline-flex items-center gap-1.5 pr-2 pl-1 py-0.5 rounded-md border border-slate-200 bg-white text-[10px] font-medium text-slate-700"
+                            title={hw.name}
+                          >
+                            <img
+                              src={hw.imageUrl}
+                              alt={hw.shortLabel}
+                              referrerPolicy="no-referrer"
+                              className="w-6 h-6 object-contain rounded-sm bg-white"
+                            />
+                            <span>{hw.shortLabel}</span>
+                          </div>
+                        ))}
+                      {item.hardwareSpec && (
+                        <span className="text-[11px] text-slate-500">
+                          {item.hardwareSpec}
+                        </span>
+                      )}
+                    </div>
                     {item.remarks && (
                       <p className="mt-0.5 text-xs text-slate-500">{item.remarks}</p>
                     )}
