@@ -8,10 +8,12 @@ import {
   Minus,
   PenTool,
   Redo2,
+  Sparkles,
   Square,
   Trash2,
   Type,
   Undo2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -33,6 +35,11 @@ import {
   type SketchShape,
   type SketchTool,
 } from '../lib/sketchTypes';
+import {
+  autoPerfectSketch,
+  detectPaperSketchShapes,
+  recognizeRoughStroke,
+} from '../lib/sketchSmartSnap';
 import { WindowDesignSVG } from './WindowDesignSVG';
 
 interface CustomSketchPadModalProps {
@@ -80,12 +87,18 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
   const [labelText, setLabelText] = useState<string>('FIXED');
   const [previewShape, setPreviewShape] = useState<SketchShape | null>(null);
   const [notice, setNotice] = useState<string>('');
+  const [noticeTone, setNoticeTone] = useState<'info' | 'warn'>('warn');
   const [viewMode, setViewMode] = useState<'draw' | '3d'>('draw');
   const [renderStyle, setRenderStyle] = useState<'3d' | '2d'>(() =>
     parseCustomSketchMode(initialSketch)
   );
+  const [smartSnap, setSmartSnap] = useState<boolean>(true);
+  const [bgPhotoUrl, setBgPhotoUrl] = useState<string | null>(null);
+  const [bgPhotoOpacity, setBgPhotoOpacity] = useState<number>(0.38);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bgImgRef = useRef<HTMLImageElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const penPointsRef = useRef<number[]>([]);
 
@@ -139,13 +152,15 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
     };
   };
 
-  const commitShapes = (next: SketchShape[]) => {
+  const commitShapes = (next: SketchShape[], successMsg?: string) => {
     const serialized = serializeCustomSketch(next);
     if (serialized.length > MAX_SKETCH_JSON_LEN) {
+      setNoticeTone('warn');
       setNotice('Sketch is full — erase a few strokes or undo before adding more.');
       return false;
     }
-    setNotice('');
+    setNotice(successMsg || '');
+    setNoticeTone(successMsg ? 'info' : 'warn');
     setHistory((h) => [...h.slice(-29), shapes]);
     setRedoStack([]);
     setShapes(next);
@@ -196,6 +211,7 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
     if (tool === 'text') {
       const trimmed = labelText.trim().slice(0, 28);
       if (!trimmed) {
+        setNoticeTone('warn');
         setNotice('Enter or tap a label word first (for example FIXED or BOARD).');
         return;
       }
@@ -278,17 +294,31 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
     dragStartRef.current = null;
 
     if (previewShape) {
+      let nextShape: SketchShape = previewShape;
       let valid = false;
-      if (previewShape.t === 'p' && previewShape.d.length >= 4) valid = true;
-      if ((previewShape.t === 'l' || previewShape.t === 'a') &&
-        Math.hypot(previewShape.x2 - previewShape.x1, previewShape.y2 - previewShape.y1) >= 2.5) {
+
+      if (previewShape.t === 'p' && previewShape.d.length >= 4) {
+        valid = true;
+        if (smartSnap && penPointsRef.current.length >= 4) {
+          nextShape = recognizeRoughStroke(penPointsRef.current, color, 1.6);
+        }
+      } else if (
+        (previewShape.t === 'l' || previewShape.t === 'a') &&
+        Math.hypot(previewShape.x2 - previewShape.x1, previewShape.y2 - previewShape.y1) >= 2.5
+      ) {
+        valid = true;
+      } else if (previewShape.t === 'r' && previewShape.w >= 3 && previewShape.h >= 3) {
         valid = true;
       }
-      if (previewShape.t === 'r' && previewShape.w >= 3 && previewShape.h >= 3) {
-        valid = true;
-      }
+
       if (valid) {
-        commitShapes([...shapes, previewShape]);
+        const snappedNotice =
+          previewShape.t === 'p' && nextShape.t !== 'p'
+            ? nextShape.t === 'r'
+              ? 'Rough loop snapped into a crisp glass panel.'
+              : 'Rough stroke straightened automatically.'
+            : undefined;
+        commitShapes([...shapes, nextShape], snappedNotice);
       }
     }
     penPointsRef.current = [];
@@ -317,14 +347,107 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
     commitShapes(tplShapes.map((s) => ({ ...s })));
   };
 
+  const clearLocalPhoto = () => {
+    setBgPhotoUrl(null);
+    bgImgRef.current = null;
+  };
+
+  const handleClose = () => {
+    clearLocalPhoto();
+    onClose();
+  };
+
+  const handleAutoPerfect = () => {
+    if (shapes.length === 0) return;
+    const perfected = autoPerfectSketch(shapes);
+    commitShapes(perfected, 'Straightened & aligned into clean CAD design.');
+  };
+
+  const runPhotoTrace = (img: HTMLImageElement) => {
+    try {
+      const result = detectPaperSketchShapes(img);
+      if (result.shapes.length > 0) {
+        commitShapes(
+          result.shapes,
+          `Detected ${result.panelCount} panel${result.panelCount === 1 ? '' : 's'}${
+            result.boardCount > 0 ? ` (${result.boardCount} board)` : ''
+          } from photo — adjust freely or tap 3D Design.`
+        );
+      } else {
+        setNoticeTone('warn');
+        setNotice('Photo loaded as tracing guide — trace over your lines with Line, Glass, or Board.');
+      }
+    } catch {
+      setNoticeTone('warn');
+      setNotice('Photo loaded as tracing guide — trace over your lines with Line, Glass, or Board.');
+    }
+  };
+
+  const handleImportPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setNoticeTone('warn');
+      setNotice('Could not read the selected image. Please try another photo.');
+    };
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawUrl) return;
+      const img = new Image();
+      img.onerror = () => {
+        setNoticeTone('warn');
+        setNotice('Unsupported image format. Please choose a JPG, PNG, or WebP photo.');
+      };
+      img.onload = () => {
+        // Resize locally for smooth mobile tracing; never uploaded to Firestore
+        const maxSide = 900;
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const cw = Math.max(1, Math.round((img.naturalWidth || 600) * scale));
+        const ch = Math.max(1, Math.round((img.naturalHeight || 400) * scale));
+        let previewUrl = rawUrl;
+        const off = document.createElement('canvas');
+        off.width = cw;
+        off.height = ch;
+        const ctx = off.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, cw, ch);
+          previewUrl = off.toDataURL('image/jpeg', 0.78);
+        }
+        bgImgRef.current = img;
+        setBgPhotoUrl(previewUrl);
+        setViewMode('draw');
+        runPhotoTrace(img);
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRetracePhoto = () => {
+    if (!bgImgRef.current) return;
+    setViewMode('draw');
+    runPhotoTrace(bgImgRef.current);
+  };
+
   const handleSave = () => {
-    const json = serializeCustomSketch(shapes, renderStyle);
+    const finalShapes = smartSnap ? autoPerfectSketch(shapes) : shapes;
+    const json = serializeCustomSketch(finalShapes, renderStyle);
     if (!json) {
-      setNotice('Draw a layout or tap a quick template before saving.');
+      setNoticeTone('warn');
+      setNotice('Draw a layout, import a paper sketch, or tap a quick template before saving.');
       return;
     }
+    clearLocalPhoto();
     onSave(json);
   };
+
+  const displayed3DSketch = useMemo(
+    () => serializeCustomSketch(smartSnap ? autoPerfectSketch(shapes) : shapes, '3d'),
+    [shapes, smartSnap]
+  );
 
   if (!open) return null;
 
@@ -432,8 +555,15 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Custom Window Drawing Pad"
-      onClick={onClose}
+      onClick={handleClose}
     >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleImportPhoto}
+        className="hidden"
+      />
       <div
         className="bg-white rounded-xl w-full max-w-3xl max-h-[95vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200"
         onClick={(e) => e.stopPropagation()}
@@ -445,12 +575,12 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
               Custom Drawing Pad · {code}
             </h3>
             <p className="text-[11px] text-blue-100 truncate">
-              Draw any layout inside the frame ({toDisplayValue(widthMm, displayUnit)} × {toDisplayValue(heightMm, displayUnit)} {displayUnit}) — goes straight into your quotation &amp; PDF
+              Draw roughly or import a paper sketch ({toDisplayValue(widthMm, displayUnit)} × {toDisplayValue(heightMm, displayUnit)} {displayUnit}) — auto-straightens into crisp 3D CAD
             </p>
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="p-1.5 rounded-lg hover:bg-white/15 transition-colors"
             aria-label="Close drawing pad"
           >
@@ -527,7 +657,7 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
             })}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {SKETCH_COLORS.map((sc) => (
               <button
                 key={sc.id}
@@ -541,6 +671,38 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
                 style={{ backgroundColor: sc.hex }}
               />
             ))}
+            <span className="h-4 w-px bg-slate-200 mx-0.5" />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title="Import paper sketch or downloaded image"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md border border-[#003371]/35 bg-[#003371]/[0.05] text-[#003371] hover:bg-[#003371]/[0.12] transition-colors whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Import Photo</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleAutoPerfect}
+              disabled={shapes.length === 0}
+              title="Straighten rough strokes and snap panels to exact proportions"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 disabled:opacity-40 transition-colors whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Auto-Perfect</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSmartSnap((v) => !v)}
+              title="Automatically straighten rough finger drawings"
+              className={`px-2 py-1 text-[10px] font-bold rounded-md border transition-colors whitespace-nowrap ${
+                smartSnap
+                  ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
+                  : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+              }`}
+            >
+              Smart Snap {smartSnap ? 'ON' : 'OFF'}
+            </button>
             <span className="h-4 w-px bg-slate-200 mx-0.5" />
             <button
               type="button"
@@ -584,6 +746,48 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
           </div>
         </div>
 
+        {/* Local Paper Sketch Underlay Bar */}
+        {bgPhotoUrl && (
+          <div className="px-3 sm:px-4 py-1.5 bg-blue-50/80 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-bold text-[#003371] whitespace-nowrap">Paper Trace</span>
+              <input
+                type="range"
+                min={0.1}
+                max={0.85}
+                step={0.05}
+                value={bgPhotoOpacity}
+                onChange={(e) => setBgPhotoOpacity(parseFloat(e.target.value))}
+                aria-label="Paper photo tracing opacity"
+                className="w-24 sm:w-32 accent-[#003371]"
+              />
+              <span className="text-slate-600 tabular-nums w-8">
+                {Math.round(bgPhotoOpacity * 100)}%
+              </span>
+              <span className="hidden sm:inline text-slate-500">
+                Stays on this device only
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleRetracePhoto}
+                className="px-2 py-0.5 text-[10px] font-bold rounded border border-[#003371]/35 bg-white text-[#003371] hover:bg-blue-50"
+              >
+                Re-Trace
+              </button>
+              <button
+                type="button"
+                onClick={clearLocalPhoto}
+                className="inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-bold rounded border border-slate-300 bg-white text-slate-700 hover:bg-red-50 hover:text-red-700 hover:border-red-200"
+              >
+                <X className="w-3 h-3" />
+                Remove
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Label Input Strip (shown when Label tool is active) */}
         {tool === 'text' && (
           <div className="px-3 sm:px-4 py-2 bg-amber-50/70 border-b border-amber-200 flex flex-wrap items-center gap-2">
@@ -626,7 +830,7 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
                 displayUnit={displayUnit}
                 frameColor={frameColor}
                 glassType={glassType}
-                customSketch={serializeCustomSketch(shapes, '3d')}
+                customSketch={displayed3DSketch}
                 showDimensions
               />
             </div>
@@ -671,6 +875,20 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
                 strokeWidth={1}
               />
 
+              {/* Local paper sketch photo underlay for tracing */}
+              {bgPhotoUrl && (
+                <image
+                  href={bgPhotoUrl}
+                  x={pad}
+                  y={pad}
+                  width={innerW}
+                  height={innerH}
+                  preserveAspectRatio="xMidYMid contain"
+                  opacity={bgPhotoOpacity}
+                  pointerEvents="none"
+                />
+              )}
+
               {/* Optional 10% drafting grid */}
               {showGrid && (
                 <g stroke="#E2E8F0" strokeWidth={0.6} pointerEvents="none">
@@ -698,17 +916,17 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
               )}
 
               {/* Helper text when blank */}
-              {shapes.length === 0 && !previewShape && (
+              {shapes.length === 0 && !previewShape && !bgPhotoUrl && (
                 <text
                   x={vbW / 2}
                   y={vbH / 2}
                   textAnchor="middle"
-                  fontSize={12}
+                  fontSize={11.5}
                   fill="#94A3B8"
                   fontWeight="600"
                   pointerEvents="none"
                 >
-                  Draw with finger/mouse or tap a Quick Start layout above
+                  Draw roughly, tap Import Photo, or pick a Quick Start layout
                 </text>
               )}
 
@@ -725,7 +943,13 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
         <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
           <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
             {notice ? (
-              <span className="text-amber-700 font-medium">{notice}</span>
+              <span
+                className={`font-medium ${
+                  noticeTone === 'info' ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                {notice}
+              </span>
             ) : (
               <span>
                 Converts automatically to <strong>{renderStyle === '3d' ? '3D CAD Design' : '2D Sketch'}</strong> inside your quote &amp; PDF.
@@ -742,7 +966,7 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
             >
               Cancel
