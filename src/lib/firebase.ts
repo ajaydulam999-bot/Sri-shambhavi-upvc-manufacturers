@@ -288,6 +288,15 @@ export async function listQuotations(uid: string): Promise<QuotationHeader[]> {
         quoteDate: String(data.quoteDate ?? ''),
         validityDays: Number(data.validityDays ?? 15),
         status: (data.status as QuoteStatus) ?? 'draft',
+        ...(typeof data.followUpDate === 'string' && data.followUpDate
+          ? { followUpDate: data.followUpDate }
+          : {}),
+        ...(typeof data.rejectionReason === 'string' && data.rejectionReason
+          ? { rejectionReason: data.rejectionReason }
+          : {}),
+        ...(typeof data.statusNote === 'string' && data.statusNote
+          ? { statusNote: data.statusNote }
+          : {}),
         notes: String(data.notes ?? ''),
         gstPercent: Number(data.gstPercent ?? 18),
         discountPercent: Number(data.discountPercent ?? 0),
@@ -356,6 +365,9 @@ export async function loadQuotationItems(uid: string, quoteId: string): Promise<
         exhaustFlatCharge: Number(data.exhaustFlatCharge ?? 0),
         lineTotal: Number(data.lineTotal ?? 0),
         remarks: String(data.remarks ?? ''),
+        ...(typeof data.customSketch === 'string' && data.customSketch
+          ? { customSketch: data.customSketch }
+          : {}),
       };
     });
     return rows.sort((a, b) => a.sortOrder - b.sortOrder);
@@ -406,6 +418,15 @@ export async function saveQuotationWithItems(
       serviceWarranty: clampString(quote.serviceWarranty, 80),
       quoteDate: sanitizeDateISO(quote.quoteDate),
       validityDays: Math.round(clampNumber(quote.validityDays, 1, 365)),
+      ...(quote.followUpDate
+        ? { followUpDate: sanitizeDateISO(quote.followUpDate) }
+        : {}),
+      ...(quote.rejectionReason !== undefined
+        ? { rejectionReason: clampString(quote.rejectionReason, 300) }
+        : {}),
+      ...(quote.statusNote !== undefined
+        ? { statusNote: clampString(quote.statusNote, 300) }
+        : {}),
       notes: clampString(quote.notes, 800),
       gstPercent: clampNumber(quote.gstPercent, 0, 28),
       discountPercent: clampNumber(quote.discountPercent, 0, 50),
@@ -480,6 +501,7 @@ export async function saveQuotationWithItems(
           exhaustFlatCharge: Math.round(clampNumber(item.exhaustFlatCharge ?? 0, 0, 25000)),
           lineTotal: Math.round(clampNumber(item.lineTotal, 0, 50000000)),
           remarks: clampString(item.remarks, 200),
+          ...(item.customSketch ? { customSketch: clampString(item.customSketch, 28000) } : {}),
           updatedAt: serverTimestamp(),
         };
 
@@ -528,14 +550,25 @@ export async function saveQuotationWithItems(
 export async function updateQuotationStatus(
   uid: string,
   quoteId: string,
-  status: QuoteStatus
+  status: QuoteStatus,
+  meta?: { followUpDate?: string; rejectionReason?: string; statusNote?: string }
 ): Promise<void> {
   const path = `users/${uid}/quotations/${quoteId}`;
   try {
-    await updateDoc(doc(db, 'users', uid, 'quotations', quoteId), {
+    const payload: Record<string, unknown> = {
       status,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (meta?.followUpDate !== undefined) {
+      payload.followUpDate = meta.followUpDate ? sanitizeDateISO(meta.followUpDate) : '';
+    }
+    if (meta?.rejectionReason !== undefined) {
+      payload.rejectionReason = clampString(meta.rejectionReason, 300);
+    }
+    if (meta?.statusNote !== undefined) {
+      payload.statusNote = clampString(meta.statusNote, 300);
+    }
+    await updateDoc(doc(db, 'users', uid, 'quotations', quoteId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

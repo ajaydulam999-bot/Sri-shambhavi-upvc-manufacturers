@@ -135,6 +135,7 @@ export function getRecommendedHardwareSpec(windowType: string): string {
       return '3D Hinges & Friction Stay';
     case 'fixed':
     case 'louver-partition':
+    case 'custom-sketch':
     default:
       return '';
   }

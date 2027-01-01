@@ -120,12 +120,26 @@ export function removeLocalQuoteBundle(quoteId: string): LocalSavedQuoteBundle[]
 
 export function updateLocalQuoteStatus(
   quoteId: string,
-  status: QuotationHeader['status']
+  status: QuotationHeader['status'],
+  meta?: { followUpDate?: string; rejectionReason?: string; statusNote?: string }
 ): LocalSavedQuoteBundle[] {
   const existing = loadLocalArchive();
   const next = existing.map((b) =>
     b.quote.id === quoteId
-      ? { ...b, quote: { ...b.quote, status, updatedAtMs: Date.now() }, savedAtMs: Date.now() }
+      ? {
+          ...b,
+          quote: {
+            ...b.quote,
+            status,
+            ...(meta?.followUpDate !== undefined ? { followUpDate: meta.followUpDate } : {}),
+            ...(meta?.rejectionReason !== undefined
+              ? { rejectionReason: meta.rejectionReason }
+              : {}),
+            ...(meta?.statusNote !== undefined ? { statusNote: meta.statusNote } : {}),
+            updatedAtMs: Date.now(),
+          },
+          savedAtMs: Date.now(),
+        }
       : b
   );
   writeLocalArchive(next);

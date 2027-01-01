@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Minus, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Check, Minus, PenTool, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
   GLASS_SPEC_PRESETS,
   GLASS_TYPES,
@@ -40,6 +40,7 @@ import {
   getGlassFinish,
   getProfileFinish,
 } from '../lib/materialCatalog';
+import { CustomSketchPadModal } from './CustomSketchPadModal';
 import { WindowDesignSVG } from './WindowDesignSVG';
 
 interface WindowDesignerPanelProps {
@@ -65,6 +66,7 @@ function getCodePrefixForType(windowType: WindowType): string {
   if (meta.category === 'Doors') return 'D';
   if (windowType === 'top-hung') return 'V';
   if (windowType === 'louver-partition') return 'P';
+  if (windowType === 'custom-sketch') return 'C';
   return 'W';
 }
 
@@ -150,6 +152,7 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
   const [customMeshRate, setCustomMeshRate] = useState<string>('');
   const [customGrillRate, setCustomGrillRate] = useState<string>('');
   const [customExhaustFlat, setCustomExhaustFlat] = useState<string>('');
+  const [sketchPadOpen, setSketchPadOpen] = useState<boolean>(false);
   const [draft, setDraft] = useState(() => {
     const last = items[items.length - 1];
     return createDraft(
@@ -230,6 +233,9 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
           : prev.hardwareSpec,
     }));
     syncDraftDimensions(nextW, nextH, draft.displayUnit);
+    if (type === 'custom-sketch') {
+      setSketchPadOpen(true);
+    }
   };
 
   const handleUnitChange = (unit: DisplayUnit) => {
@@ -351,6 +357,7 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
       openDirection: item.openDirection,
       quantity: item.quantity,
       remarks: item.remarks,
+      customSketch: item.customSketch,
     });
     syncDraftDimensions(item.widthMm, item.heightMm, item.displayUnit);
     setCustomRate(item.ratePerSqFt > 0 ? String(item.ratePerSqFt) : '');
@@ -380,21 +387,31 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
               Select any elevation drawing to load it into the engineering canvas
             </p>
           </div>
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategoryFilter(cat)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  categoryFilter === cat
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2 self-start">
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              {CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(cat)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    categoryFilter === cat
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setSketchPadOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#003371] hover:bg-[#002657] rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <PenTool className="w-3.5 h-3.5" />
+              Draw Custom
+            </button>
           </div>
         </div>
 
@@ -458,16 +475,26 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
                 Live Window Elevation Design
               </h3>
             </div>
-            {editingId && (
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={handleResetDraft}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                onClick={() => setSketchPadOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#003371] bg-[#003371]/[0.06] border border-[#003371]/25 rounded-lg hover:bg-[#003371]/[0.12] transition-colors whitespace-nowrap"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Cancel Edit
+                <PenTool className="w-3.5 h-3.5" />
+                {draft.windowType === 'custom-sketch' && draft.customSketch ? 'Edit Sketch' : 'Draw Custom'}
               </button>
-            )}
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={handleResetDraft}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Cancel Edit
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="blueprint-grid flex-1 flex items-center justify-center p-4 sm:p-8 min-h-[300px] sm:min-h-[400px]">
@@ -488,6 +515,7 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
                 bottomFixedMm={draft.bottomFixedMm}
                 hasExhaustCutout={draft.hasExhaustCutout}
                 openDirection={draft.openDirection}
+                customSketch={draft.customSketch}
                 showDimensions
               />
             </div>
@@ -1284,6 +1312,7 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
                       bottomFixedMm={item.bottomFixedMm}
                       hasExhaustCutout={item.hasExhaustCutout}
                       openDirection={item.openDirection}
+                      customSketch={item.customSketch}
                       showDimensions={false}
                       compact
                       className="max-h-20 w-auto"
@@ -1435,6 +1464,33 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
           </div>
         )}
       </section>
+
+      {sketchPadOpen && (
+        <CustomSketchPadModal
+          key={`${draft.id}-${draft.customSketch?.length ?? 0}`}
+          open={sketchPadOpen}
+          initialSketch={draft.customSketch}
+          widthMm={draft.widthMm}
+          heightMm={draft.heightMm}
+          displayUnit={draft.displayUnit}
+          frameColor={draft.frameColor}
+          glassType={draft.glassType}
+          code={draft.code}
+          onClose={() => setSketchPadOpen(false)}
+          onSave={(sketchJson) => {
+            setDraft((prev) => ({
+              ...prev,
+              windowType: 'custom-sketch',
+              code:
+                editingId || prev.windowType === 'custom-sketch'
+                  ? prev.code
+                  : getNextWindowCode(items, 'custom-sketch'),
+              customSketch: sketchJson,
+            }));
+            setSketchPadOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 };

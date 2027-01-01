@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { CloudUpload, Copy, FilePlus2, Search, Trash2 } from 'lucide-react';
 import { formatINR, type QuotationHeader, type QuoteStatus } from '../types';
 import { BrandLogo } from './BrandLogo';
+import { QuoteStatusModal } from './QuoteStatusModal';
 
 interface SavedQuotesViewProps {
   quotes: QuotationHeader[];
@@ -16,24 +17,39 @@ interface SavedQuotesViewProps {
   onOpenQuote: (quote: QuotationHeader, openPreview: boolean) => void;
   onOpenInvoice: (quote: QuotationHeader) => void;
   onDuplicateQuote: (quote: QuotationHeader) => void;
-  onStatusChange: (quoteId: string, nextStatus: QuoteStatus) => void;
+  onStatusChange: (
+    quoteId: string,
+    nextStatus: QuoteStatus,
+    meta?: { followUpDate?: string; rejectionReason?: string; statusNote?: string }
+  ) => void;
   onDeleteQuote: (quoteId: string) => void;
 }
 
-const STATUS_FILTERS: ('all' | QuoteStatus)[] = ['all', 'draft', 'sent', 'accepted', 'cancelled'];
+const STATUS_FILTERS: ('all' | QuoteStatus)[] = [
+  'all',
+  'draft',
+  'sent',
+  'followup',
+  'accepted',
+  'rejected',
+];
 
 const STATUS_LABELS: Record<QuoteStatus, string> = {
   draft: 'Draft',
   sent: 'Sent',
+  followup: 'Follow-Up',
   accepted: 'Accepted',
+  rejected: 'Rejected',
   cancelled: 'Cancelled',
 };
 
 const STATUS_COLORS: Record<QuoteStatus, string> = {
   draft: 'text-slate-700',
   sent: 'text-[#003371]',
+  followup: 'text-amber-700',
   accepted: 'text-emerald-700',
-  cancelled: 'text-red-700',
+  rejected: 'text-red-700',
+  cancelled: 'text-slate-500',
 };
 
 export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
@@ -55,6 +71,10 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | QuoteStatus>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [statusModalTarget, setStatusModalTarget] = useState<{
+    quote: QuotationHeader;
+    initialStatus: QuoteStatus;
+  } | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -160,7 +180,7 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {st}
+                {st === 'all' ? 'All' : STATUS_LABELS[st]}
               </button>
             ))}
           </div>
@@ -225,7 +245,10 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {filtered.map((q) => {
-                  const locked = q.status === 'accepted' || q.status === 'cancelled';
+                  const locked =
+                    q.status === 'accepted' ||
+                    q.status === 'rejected' ||
+                    q.status === 'cancelled';
                   const isActive = q.id === activeQuoteId;
                   const netReceived = (q.paidAmount || 0) - (q.paidOutAmount || 0);
                   const balanceDue = Math.round(q.grandTotal || 0) - netReceived;
@@ -277,23 +300,72 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
                             : `Due: ${formatINR(Math.max(0, balanceDue))}`}
                         </div>
                       </td>
-                      <td className="py-3.5 px-3 whitespace-nowrap">
-                        {locked ? (
-                          <span className={`font-semibold ${STATUS_COLORS[q.status]}`}>
-                            {STATUS_LABELS[q.status]} (Locked)
-                          </span>
-                        ) : (
-                          <select
-                            value={q.status}
-                            onChange={(e) => onStatusChange(q.id, e.target.value as QuoteStatus)}
-                            className={`text-xs font-semibold border border-slate-200 rounded-md px-2 py-1 bg-white ${STATUS_COLORS[q.status]}`}
-                          >
-                            <option value="draft">Draft</option>
-                            <option value="sent">Sent</option>
-                            <option value="accepted">Accepted</option>
-                            <option value="cancelled">Cancelled</option>
-                          </select>
-                        )}
+                      <td className="py-3.5 px-3 align-top">
+                        <div className="flex flex-col items-start gap-1">
+                          {locked ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setStatusModalTarget({ quote: q, initialStatus: q.status })
+                              }
+                              className={`text-left font-semibold hover:underline whitespace-nowrap ${STATUS_COLORS[q.status]}`}
+                              title="View or update status details"
+                            >
+                              {STATUS_LABELS[q.status]}
+                            </button>
+                          ) : (
+                            <select
+                              value={q.status}
+                              onChange={(e) => {
+                                const next = e.target.value as QuoteStatus;
+                                if (next === 'draft') {
+                                  onStatusChange(q.id, 'draft');
+                                } else {
+                                  setStatusModalTarget({ quote: q, initialStatus: next });
+                                }
+                              }}
+                              className={`text-xs font-semibold border border-slate-200 rounded-md px-2 py-1 bg-white ${STATUS_COLORS[q.status]}`}
+                            >
+                              <option value="draft">Draft</option>
+                              <option value="sent">Sent</option>
+                              <option value="followup">Follow-Up</option>
+                              <option value="accepted">Accepted</option>
+                              <option value="rejected">Rejected</option>
+                            </select>
+                          )}
+                          {q.followUpDate && q.status !== 'draft' && (
+                            <span
+                              className={`text-[10px] font-mono whitespace-nowrap ${
+                                q.status === 'followup'
+                                  ? 'text-amber-700 font-semibold'
+                                  : q.status === 'accepted'
+                                  ? 'text-emerald-700'
+                                  : q.status === 'rejected'
+                                  ? 'text-red-700'
+                                  : 'text-slate-500'
+                              }`}
+                            >
+                              {q.status === 'followup' ? 'Follow-up: ' : ''}
+                              {q.followUpDate}
+                            </span>
+                          )}
+                          {q.status === 'rejected' && q.rejectionReason && (
+                            <span
+                              className="text-[10px] text-red-700/90 max-w-[160px] truncate"
+                              title={q.rejectionReason}
+                            >
+                              {q.rejectionReason}
+                            </span>
+                          )}
+                          {q.status === 'followup' && q.statusNote && (
+                            <span
+                              className="text-[10px] text-amber-800/80 max-w-[160px] truncate"
+                              title={q.statusNote}
+                            >
+                              {q.statusNote}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
@@ -368,6 +440,20 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
           </div>
         )}
       </div>
+
+      {statusModalTarget && (
+        <QuoteStatusModal
+          key={`${statusModalTarget.quote.id}-${statusModalTarget.initialStatus}`}
+          open={Boolean(statusModalTarget)}
+          quote={statusModalTarget.quote}
+          initialStatus={statusModalTarget.initialStatus}
+          onClose={() => setStatusModalTarget(null)}
+          onConfirm={(nextStatus, meta) => {
+            onStatusChange(statusModalTarget.quote.id, nextStatus, meta);
+            setStatusModalTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 };

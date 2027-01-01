@@ -25,8 +25,10 @@ import {
   type PaymentRecord,
   type QuotationHeader,
   type QuotationItem,
+  type QuoteStatus,
 } from '../types';
 import { BrandLogo } from './BrandLogo';
+import { QuoteStatusModal } from './QuoteStatusModal';
 import { WindowDesignSVG } from './WindowDesignSVG';
 
 interface QuotationPreviewProps {
@@ -44,6 +46,11 @@ interface QuotationPreviewProps {
   onAutoArchive?: (reason: string) => void;
   onSignIn: () => void;
   onOpenInvoice: () => void;
+  onStatusChange?: (
+    quoteId: string,
+    nextStatus: QuoteStatus,
+    meta?: { followUpDate?: string; rejectionReason?: string; statusNote?: string }
+  ) => void;
 }
 
 export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
@@ -61,6 +68,7 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
   onAutoArchive,
   onSignIn,
   onOpenInvoice,
+  onStatusChange,
 }) => {
   const [copied, setCopied] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -74,6 +82,7 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
     imageUrl: string;
     description: string;
   } | null>(null);
+  const [statusModalInit, setStatusModalInit] = useState<QuoteStatus | null>(null);
   const svgContainerRef = useRef<HTMLDivElement>(null);
 
   const summary = computeQuotationSummary(
@@ -348,6 +357,62 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
             }`}
           >
             {pdfNotice.text}
+          </div>
+        )}
+
+        {/* After Sending: Track Accepted / Rejected / Follow-Up with date & rejection reason */}
+        {onStatusChange && (
+          <div className="pt-2.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-semibold text-slate-700">Status:</span>
+              <span
+                className={`font-bold uppercase text-[11px] tracking-wide ${
+                  quote.status === 'accepted'
+                    ? 'text-emerald-700'
+                    : quote.status === 'rejected'
+                    ? 'text-red-700'
+                    : quote.status === 'followup'
+                    ? 'text-amber-700'
+                    : quote.status === 'sent'
+                    ? 'text-[#003371]'
+                    : 'text-slate-600'
+                }`}
+              >
+                {quote.status === 'followup' ? 'Follow-Up' : quote.status}
+              </span>
+              {quote.followUpDate && quote.status !== 'draft' && (
+                <span className="font-mono text-[11px] text-slate-600">
+                  · {quote.status === 'followup' ? 'Next Date: ' : 'Date: '}
+                  {quote.followUpDate}
+                </span>
+              )}
+              {quote.status === 'rejected' && quote.rejectionReason && (
+                <span className="text-[11px] text-red-700 font-medium">
+                  · Reason: {quote.rejectionReason}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'sent', label: 'Sent', cls: 'text-[#003371] border-[#003371]/30 hover:bg-[#003371]/[0.06]' },
+                  { id: 'followup', label: 'Follow-Up', cls: 'text-amber-800 border-amber-300 hover:bg-amber-50' },
+                  { id: 'accepted', label: 'Accepted', cls: 'text-emerald-800 border-emerald-300 hover:bg-emerald-50' },
+                  { id: 'rejected', label: 'Rejected', cls: 'text-red-800 border-red-300 hover:bg-red-50' },
+                ] as const
+              ).map((btn) => (
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => setStatusModalInit(btn.id)}
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors ${
+                    quote.status === btn.id ? 'bg-[#003371] text-white border-[#003371]' : `bg-white ${btn.cls}`
+                  }`}
+                >
+                  {btn.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -948,6 +1013,7 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
                             bottomFixedMm={item.bottomFixedMm}
                             hasExhaustCutout={item.hasExhaustCutout}
                             openDirection={item.openDirection}
+                            customSketch={item.customSketch}
                             showDimensions
                           />
                         </div>
@@ -1720,6 +1786,20 @@ export const QuotationPreview: React.FC<QuotationPreviewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {statusModalInit && onStatusChange && (
+        <QuoteStatusModal
+          key={`${quote.id}-${statusModalInit}`}
+          open={Boolean(statusModalInit)}
+          quote={quote}
+          initialStatus={statusModalInit}
+          onClose={() => setStatusModalInit(null)}
+          onConfirm={(nextStatus, meta) => {
+            onStatusChange(quote.id, nextStatus, meta);
+            setStatusModalInit(null);
+          }}
+        />
       )}
     </div>
   );

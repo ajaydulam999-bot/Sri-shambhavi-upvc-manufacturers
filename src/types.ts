@@ -1,6 +1,6 @@
 export type DisplayUnit = 'ft' | 'mm' | 'in';
 
-export type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'cancelled';
+export type QuoteStatus = 'draft' | 'sent' | 'followup' | 'accepted' | 'rejected' | 'cancelled';
 
 export type ProfileSeries =
   | '60-series'
@@ -26,7 +26,8 @@ export type WindowType =
   | 'casement-door'
   | 'casement-double-door'
   | 'bi-fold-door'
-  | 'louver-partition';
+  | 'louver-partition'
+  | 'custom-sketch';
 
 export type FrameColor =
   | 'white'
@@ -122,6 +123,9 @@ export interface QuotationHeader {
   quoteDate: string; // YYYY-MM-DD
   validityDays: number;
   status: QuoteStatus;
+  followUpDate?: string; // YYYY-MM-DD (follow-up, accepted, or rejected date)
+  rejectionReason?: string;
+  statusNote?: string;
   notes: string;
   gstPercent: number;
   discountPercent: number;
@@ -192,6 +196,7 @@ export interface QuotationItem {
   exhaustFlatCharge: number;
   lineTotal: number;
   remarks: string;
+  customSketch?: string;
 }
 
 export interface ProfileSeriesMeta {
@@ -469,6 +474,17 @@ export const WINDOW_TYPES: WindowTypeMeta[] = [
     supportsExhaust: false,
     description: 'Office/utility multi-pane uPVC glazed partition',
   },
+  {
+    id: 'custom-sketch',
+    label: 'Custom Sketch (Draw Pad)',
+    shortLabel: 'Custom Sketch',
+    category: 'Special',
+    defaultWidthMm: 1800,
+    defaultHeightMm: 1500,
+    supportsMesh: true,
+    supportsExhaust: true,
+    description: 'Hand-draw any custom layout (half fixed, middle window, half board, etc.)',
+  },
 ];
 
 export const FRAME_COLORS: {
@@ -674,6 +690,15 @@ export const WARRANTY_PRESETS = [
   '6 Months',
   'No Warranty',
   'As per brand spec',
+];
+
+export const REJECTION_REASON_PRESETS = [
+  'Price too high',
+  'Budget postponed',
+  'Chose another vendor',
+  'Project delayed / cancelled',
+  'Size or design changed',
+  'No response from customer',
 ];
 
 // Unit conversion helpers

@@ -11,6 +11,7 @@ import {
   type ProfileSeries,
   type WindowType,
 } from '../types';
+import { parseCustomSketch, parseCustomSketchMode } from '../lib/sketchTypes';
 
 export interface WindowDesignProps {
   windowType: WindowType;
@@ -28,6 +29,7 @@ export interface WindowDesignProps {
   bottomFixedMm?: number;
   hasExhaustCutout?: boolean;
   openDirection?: OpenDirection;
+  customSketch?: string;
   showDimensions?: boolean;
   compact?: boolean;
   className?: string;
@@ -49,6 +51,7 @@ export const WindowDesignSVG: React.FC<WindowDesignProps> = ({
   bottomFixedMm = 400,
   hasExhaustCutout = false,
   openDirection = 'both',
+  customSketch,
   showDimensions = true,
   compact = false,
   className = '',
@@ -961,6 +964,461 @@ export const WindowDesignSVG: React.FC<WindowDesignProps> = ({
         );
       }
 
+      case 'custom-sketch': {
+        const shapes = parseCustomSketch(customSketch);
+        const mode = parseCustomSketchMode(customSketch);
+        if (shapes.length === 0) {
+          return (
+            <g>
+              <rect
+                x={innerX}
+                y={mainY}
+                width={innerW}
+                height={mainH}
+                fill="#F8FAFC"
+                stroke="#64748B"
+                strokeWidth={compact ? 0.7 : 1.1}
+                strokeDasharray={compact ? '2 2' : '5 3'}
+              />
+              <line
+                x1={innerX + innerW * 0.5}
+                y1={mainY}
+                x2={innerX + innerW * 0.5}
+                y2={mainY + mainH}
+                stroke="#CBD5E1"
+                strokeWidth={compact ? 0.6 : 1}
+              />
+              <rect
+                x={innerX + innerW * 0.5}
+                y={mainY + mainH * 0.55}
+                width={innerW * 0.5}
+                height={mainH * 0.45}
+                fill={`url(#${uid}_board)`}
+                opacity={0.75}
+              />
+              <text
+                x={innerX + innerW / 2}
+                y={mainY + mainH / 2 + (compact ? 2 : 4)}
+                textAnchor="middle"
+                fontSize={compact ? 8 : 13}
+                fontWeight="700"
+                fill="#003371"
+                letterSpacing={compact ? 0.4 : 1}
+              >
+                {compact ? 'DRAW' : 'TAP DRAW CUSTOM'}
+              </text>
+            </g>
+          );
+        }
+
+        const sx = (vx: number) => innerX + (vx / 100) * innerW;
+        const sy = (vy: number) => mainY + (vy / 100) * mainH;
+        const scaleStroke = compact ? 0.65 : 1.25;
+
+        // 2D plain drafting mode (only if user explicitly picked 2D)
+        if (mode === '2d') {
+          return (
+            <g>
+              <rect x={innerX} y={mainY} width={innerW} height={mainH} fill="#FFFFFF" />
+              {shapes.map((sh, i) => {
+                if (sh.t === 'r') {
+                  const fillVal =
+                    sh.fill === 'glass'
+                      ? `url(#${glassGradId})`
+                      : sh.fill === 'board'
+                      ? `url(#${uid}_board)`
+                      : sh.fill === 'fixed'
+                      ? '#EFF6FF'
+                      : 'none';
+                  return (
+                    <rect
+                      key={i}
+                      x={sx(sh.x)}
+                      y={sy(sh.y)}
+                      width={Math.max(1, (sh.w / 100) * innerW)}
+                      height={Math.max(1, (sh.h / 100) * innerH)}
+                      fill={fillVal}
+                      stroke={sh.c}
+                      strokeWidth={compact ? 1 : 2}
+                    />
+                  );
+                }
+                if (sh.t === 'l') {
+                  return (
+                    <line
+                      key={i}
+                      x1={sx(sh.x1)}
+                      y1={sy(sh.y1)}
+                      x2={sx(sh.x2)}
+                      y2={sy(sh.y2)}
+                      stroke={sh.c}
+                      strokeWidth={sh.w * scaleStroke}
+                      strokeLinecap="round"
+                    />
+                  );
+                }
+                if (sh.t === 'p') {
+                  const pts: string[] = [];
+                  for (let k = 0; k < sh.d.length - 1; k += 2) {
+                    pts.push(`${k === 0 ? 'M' : 'L'} ${sx(sh.d[k]).toFixed(1)} ${sy(sh.d[k + 1]).toFixed(1)}`);
+                  }
+                  return (
+                    <path
+                      key={i}
+                      d={pts.join(' ')}
+                      fill="none"
+                      stroke={sh.c}
+                      strokeWidth={sh.w * scaleStroke}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  );
+                }
+                if (sh.t === 'a') {
+                  const x1 = sx(sh.x1);
+                  const y1 = sy(sh.y1);
+                  const x2 = sx(sh.x2);
+                  const y2 = sy(sh.y2);
+                  const ang = Math.atan2(y2 - y1, x2 - x1);
+                  const head = compact ? 4 : 8;
+                  return (
+                    <g key={i}>
+                      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={sh.c} strokeWidth={compact ? 1 : 1.9} strokeLinecap="round" />
+                      <polygon
+                        points={`${x2},${y2} ${x2 - head * Math.cos(ang - 0.45)},${y2 - head * Math.sin(ang - 0.45)} ${x2 - head * Math.cos(ang + 0.45)},${y2 - head * Math.sin(ang + 0.45)}`}
+                        fill={sh.c}
+                      />
+                    </g>
+                  );
+                }
+                if (sh.t === 'x') {
+                  return (
+                    <text
+                      key={i}
+                      x={sx(sh.x)}
+                      y={sy(sh.y) + (compact ? 2 : 3.5)}
+                      textAnchor="middle"
+                      fontSize={compact ? 5.5 : 10.5}
+                      fontWeight="700"
+                      fill={sh.c}
+                      letterSpacing={compact ? 0.1 : 0.4}
+                    >
+                      {sh.s}
+                    </text>
+                  );
+                }
+                return null;
+              })}
+            </g>
+          );
+        }
+
+        // 3D Architectural CAD Designer Conversion (default)
+        const rects = shapes.filter((s): s is Extract<typeof s, { t: 'r' }> => s.t === 'r');
+        const lines = shapes.filter((s): s is Extract<typeof s, { t: 'l' }> => s.t === 'l');
+        const paths = shapes.filter((s): s is Extract<typeof s, { t: 'p' }> => s.t === 'p');
+        const arrows = shapes.filter((s): s is Extract<typeof s, { t: 'a' }> => s.t === 'a');
+        const labels = shapes.filter((s): s is Extract<typeof s, { t: 'x' }> => s.t === 'x');
+        const barThick = compact ? 3.2 : Math.max(6.5, mullionT * 0.92);
+        const sashPad = compact ? 1.8 : Math.max(4, sashT * 0.72);
+        const lightBevel = isLightFrame ? '#FFFFFF' : 'rgba(255,255,255,0.28)';
+        const darkBevel = isLightFrame ? 'rgba(15,23,42,0.22)' : 'rgba(0,0,0,0.48)';
+
+        return (
+          <g>
+            {/* Base realistic glass backing inside frame so empty areas look glazed */}
+            <rect x={innerX} y={mainY} width={innerW} height={mainH} fill={`url(#${glassGradId})`} />
+
+            {/* 3D Panels (Glass, Fixed, Box, Solid Insulated Board) */}
+            {rects.map((sh, i) => {
+              const rx = sx(sh.x);
+              const ry = sy(sh.y);
+              const rw = Math.max(3, (sh.w / 100) * innerW);
+              const rh = Math.max(3, (sh.h / 100) * innerH);
+              const inset = Math.min(sashPad, rw * 0.16, rh * 0.16);
+
+              if (sh.fill === 'board') {
+                const plankCount = rh > (compact ? 24 : 70) ? Math.min(5, Math.floor(rh / (compact ? 9 : 24))) : 0;
+                return (
+                  <g key={`r-${i}`}>
+                    {/* Outer solid uPVC board frame */}
+                    <rect
+                      x={rx}
+                      y={ry}
+                      width={rw}
+                      height={rh}
+                      fill={frame.swatch}
+                      stroke={strokeMain}
+                      strokeWidth={compact ? 0.8 : 1.3}
+                    />
+                    {frame.isWood && (
+                      <rect x={rx} y={ry} width={rw} height={rh} fill={`url(#${woodPatId})`} opacity={0.38} />
+                    )}
+                    {/* Recessed 3D insulated infill panel */}
+                    <rect
+                      x={rx + inset}
+                      y={ry + inset}
+                      width={Math.max(1, rw - inset * 2)}
+                      height={Math.max(1, rh - inset * 2)}
+                      fill={frame.accent}
+                      stroke={darkBevel}
+                      strokeWidth={compact ? 0.5 : 1}
+                      opacity={0.9}
+                    />
+                    {frame.isWood && (
+                      <rect
+                        x={rx + inset}
+                        y={ry + inset}
+                        width={Math.max(1, rw - inset * 2)}
+                        height={Math.max(1, rh - inset * 2)}
+                        fill={`url(#${woodPatId})`}
+                        opacity={0.32}
+                      />
+                    )}
+                    {/* Top-left light bevel / Bottom-right shadow bevel */}
+                    <polyline
+                      points={`${rx + inset},${ry + rh - inset} ${rx + inset},${ry + inset} ${rx + rw - inset},${ry + inset}`}
+                      fill="none"
+                      stroke={lightBevel}
+                      strokeWidth={compact ? 0.5 : 1.2}
+                      opacity={0.55}
+                    />
+                    <polyline
+                      points={`${rx + rw - inset},${ry + inset} ${rx + rw - inset},${ry + rh - inset} ${rx + inset},${ry + rh - inset}`}
+                      fill="none"
+                      stroke={darkBevel}
+                      strokeWidth={compact ? 0.5 : 1.2}
+                    />
+                    {/* Subtle tongue-and-groove horizontal panel seams */}
+                    {!compact && plankCount > 1 && Array.from({ length: plankCount - 1 }).map((_, k) => {
+                      const py = ry + inset + ((rh - inset * 2) * (k + 1)) / plankCount;
+                      return (
+                        <g key={k}>
+                          <line x1={rx + inset + 2} y1={py} x2={rx + rw - inset - 2} y2={py} stroke={darkBevel} strokeWidth={0.75} />
+                          <line x1={rx + inset + 2} y1={py + 1} x2={rx + rw - inset - 2} y2={py + 1} stroke={lightBevel} strokeWidth={0.6} opacity={0.45} />
+                        </g>
+                      );
+                    })}
+                  </g>
+                );
+              }
+
+              // Glass / Fixed / Box rendered as extruded 3D uPVC sash + reflective glazing
+              const gx = rx + inset;
+              const gy = ry + inset;
+              const gw = Math.max(1, rw - inset * 2);
+              const gh = Math.max(1, rh - inset * 2);
+              return (
+                <g key={`r-${i}`}>
+                  <rect
+                    x={rx}
+                    y={ry}
+                    width={rw}
+                    height={rh}
+                    fill={frame.swatch}
+                    stroke={strokeMain}
+                    strokeWidth={compact ? 0.8 : 1.3}
+                  />
+                  {frame.isWood && (
+                    <rect x={rx} y={ry} width={rw} height={rh} fill={`url(#${woodPatId})`} opacity={0.36} />
+                  )}
+                  <rect
+                    x={gx}
+                    y={gy}
+                    width={gw}
+                    height={gh}
+                    fill={`url(#${glassGradId})`}
+                    stroke={strokeMain}
+                    strokeWidth={compact ? 0.45 : 0.9}
+                  />
+                  {/* DGU double-glazing spacer rim */}
+                  {glass.double && !compact && gw > 14 && gh > 14 && (
+                    <rect
+                      x={gx + 3}
+                      y={gy + 3}
+                      width={gw - 6}
+                      height={gh - 6}
+                      fill="none"
+                      stroke="#FFFFFF"
+                      strokeWidth={1.1}
+                      opacity={0.7}
+                    />
+                  )}
+                  {/* Frosted acid-etched finish overlay */}
+                  {glass.frosted && (
+                    <rect x={gx} y={gy} width={gw} height={gh} fill="#FFFFFF" opacity={0.34} />
+                  )}
+                  {/* Architectural diagonal glass specular reflection */}
+                  <polygon
+                    points={`${gx + gw * 0.12},${gy + gh} ${gx + gw * 0.34},${gy} ${gx + gw * 0.47},${gy} ${gx + gw * 0.25},${gy + gh}`}
+                    fill="#FFFFFF"
+                    opacity={compact ? 0.24 : 0.34}
+                  />
+                  <polygon
+                    points={`${gx + gw * 0.56},${gy + gh} ${gx + gw * 0.72},${gy} ${gx + gw * 0.78},${gy} ${gx + gw * 0.62},${gy + gh}`}
+                    fill="#FFFFFF"
+                    opacity={compact ? 0.14 : 0.2}
+                  />
+                  {/* Inner frame highlight bevel */}
+                  <line x1={rx + 1} y1={ry + 1} x2={rx + rw - 1} y2={ry + 1} stroke={lightBevel} strokeWidth={compact ? 0.4 : 1} opacity={0.6} />
+                </g>
+              );
+            })}
+
+            {/* Drawn Divider Lines converted into extruded 3D uPVC Mullions & Transoms */}
+            {lines.map((sh, i) => {
+              const x1 = sx(sh.x1);
+              const y1 = sy(sh.y1);
+              const x2 = sx(sh.x2);
+              const y2 = sy(sh.y2);
+              return (
+                <g key={`l-${i}`}>
+                  {/* Subtle drop shadow under mullion */}
+                  <line
+                    x1={x1 + (compact ? 0.4 : 1)}
+                    y1={y1 + (compact ? 0.4 : 1)}
+                    x2={x2 + (compact ? 0.4 : 1)}
+                    y2={y2 + (compact ? 0.4 : 1)}
+                    stroke="#0F172A"
+                    strokeWidth={barThick + (compact ? 0.4 : 1.2)}
+                    opacity={0.14}
+                    strokeLinecap="butt"
+                  />
+                  {/* Dark outer edge */}
+                  <line
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke={strokeMain}
+                    strokeWidth={barThick + (compact ? 0.9 : 2)}
+                    strokeLinecap="butt"
+                  />
+                  {/* Real frame color core */}
+                  <line
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke={frame.swatch}
+                    strokeWidth={barThick}
+                    strokeLinecap="butt"
+                  />
+                  {/* Bevel highlight ridge */}
+                  <line
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke={lightBevel}
+                    strokeWidth={Math.max(0.6, barThick * 0.22)}
+                    opacity={0.5}
+                    strokeLinecap="butt"
+                  />
+                </g>
+              );
+            })}
+
+            {/* Freehand Pen Strokes rendered as crisp architectural dark mark/bar */}
+            {paths.map((sh, i) => {
+              const pts: string[] = [];
+              for (let k = 0; k < sh.d.length - 1; k += 2) {
+                pts.push(`${k === 0 ? 'M' : 'L'} ${sx(sh.d[k]).toFixed(1)} ${sy(sh.d[k + 1]).toFixed(1)}`);
+              }
+              return (
+                <path
+                  key={`p-${i}`}
+                  d={pts.join(' ')}
+                  fill="none"
+                  stroke={sh.c}
+                  strokeWidth={sh.w * scaleStroke}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              );
+            })}
+
+            {/* Slide / Open Arrows + realistic 3D sash handle bar */}
+            {arrows.map((sh, i) => {
+              const x1 = sx(sh.x1);
+              const y1 = sy(sh.y1);
+              const x2 = sx(sh.x2);
+              const y2 = sy(sh.y2);
+              const ang = Math.atan2(y2 - y1, x2 - x1);
+              const head = compact ? 4.5 : 8.5;
+              const isHoriz = Math.abs(x2 - x1) >= Math.abs(y2 - y1);
+              const handleColor = isLightFrame ? '#1E293B' : '#E2E8F0';
+              return (
+                <g key={`a-${i}`}>
+                  <line
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke={sh.c}
+                    strokeWidth={compact ? 1 : 2}
+                    strokeLinecap="round"
+                  />
+                  <polygon
+                    points={`${x2},${y2} ${x2 - head * Math.cos(ang - 0.45)},${y2 - head * Math.sin(ang - 0.45)} ${x2 - head * Math.cos(ang + 0.45)},${y2 - head * Math.sin(ang + 0.45)}`}
+                    fill={sh.c}
+                  />
+                  {!compact && isHoriz && (
+                    <rect
+                      x={x1 + (x1 < x2 ? -7 : 3)}
+                      y={y1 - 8}
+                      width={4}
+                      height={16}
+                      rx={1.2}
+                      fill={handleColor}
+                      stroke="#FFFFFF"
+                      strokeWidth={0.5}
+                      opacity={0.92}
+                    />
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Engineering Labels inside clean translucent micro-pills */}
+            {labels.map((sh, i) => {
+              const lx = sx(sh.x);
+              const ly = sy(sh.y);
+              const fontSize = compact ? 5.2 : 9.2;
+              const pillW = Math.max(compact ? 18 : 34, sh.s.length * fontSize * 0.66 + (compact ? 6 : 12));
+              const pillH = compact ? 8 : 16;
+              return (
+                <g key={`x-${i}`}>
+                  {!compact && (
+                    <rect
+                      x={lx - pillW / 2}
+                      y={ly - pillH / 2}
+                      width={pillW}
+                      height={pillH}
+                      rx={3}
+                      fill="rgba(255,255,255,0.88)"
+                      stroke="rgba(15,23,42,0.18)"
+                      strokeWidth={0.75}
+                    />
+                  )}
+                  <text
+                    x={lx}
+                    y={ly + (compact ? 1.8 : 3.2)}
+                    textAnchor="middle"
+                    fontSize={fontSize}
+                    fontWeight="700"
+                    fill={sh.c}
+                    letterSpacing={compact ? 0.1 : 0.45}
+                  >
+                    {sh.s}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        );
+      }
+
       case 'fixed':
       default: {
         return renderGlassPane(innerX, mainY, innerW, mainH, { label: 'FIXED' });
@@ -997,6 +1455,11 @@ export const WindowDesignSVG: React.FC<WindowDesignProps> = ({
             strokeWidth="0.9"
             opacity="0.45"
           />
+        </pattern>
+
+        <pattern id={`${uid}_board`} width="8" height="8" patternUnits="userSpaceOnUse">
+          <rect width="8" height="8" fill="#E2E8F0" />
+          <path d="M 0 8 L 8 0 M -2 2 L 2 -2 M 6 10 L 10 6" stroke="#94A3B8" strokeWidth="1" opacity="0.7" />
         </pattern>
 
         <marker

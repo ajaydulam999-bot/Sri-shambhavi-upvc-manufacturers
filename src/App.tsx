@@ -348,7 +348,10 @@ export default function App() {
     return { combinedQuotes: list, unsyncedIds: unsynced };
   }, [savedQuotes, localArchive]);
 
-  const isLocked = activeQuote.status === 'accepted' || activeQuote.status === 'cancelled';
+  const isLocked =
+    activeQuote.status === 'accepted' ||
+    activeQuote.status === 'rejected' ||
+    activeQuote.status === 'cancelled';
 
   const handleSignIn = async () => {
     try {
@@ -924,24 +927,36 @@ export default function App() {
     }
   };
 
-  const handleStatusChange = async (quoteId: string, nextStatus: QuoteStatus) => {
-    setLocalArchive(updateLocalQuoteStatus(quoteId, nextStatus));
-    setSavedQuotes((prev) =>
-      prev.map((q) => (q.id === quoteId ? { ...q, status: nextStatus } : q))
-    );
+  const handleStatusChange = async (
+    quoteId: string,
+    nextStatus: QuoteStatus,
+    meta?: { followUpDate?: string; rejectionReason?: string; statusNote?: string }
+  ) => {
+    setLocalArchive(updateLocalQuoteStatus(quoteId, nextStatus, meta));
+    const applyPatch = (q: QuotationHeader): QuotationHeader => ({
+      ...q,
+      status: nextStatus,
+      ...(meta?.followUpDate !== undefined ? { followUpDate: meta.followUpDate } : {}),
+      ...(meta?.rejectionReason !== undefined
+        ? { rejectionReason: meta.rejectionReason }
+        : {}),
+      ...(meta?.statusNote !== undefined ? { statusNote: meta.statusNote } : {}),
+    });
+    setSavedQuotes((prev) => prev.map((q) => (q.id === quoteId ? applyPatch(q) : q)));
     if (activeQuote.id === quoteId) {
-      setActiveQuote((prev) => ({ ...prev, status: nextStatus }));
+      setActiveQuote((prev) => applyPatch(prev));
     }
+    const label = nextStatus === 'followup' ? 'Follow-Up' : nextStatus;
     const isInCloud = savedQuotes.some((q) => q.id === quoteId);
     if (user && isInCloud) {
       try {
-        await updateQuotationStatus(user.uid, quoteId, nextStatus);
-        showToast(`Status updated to ${nextStatus}.`);
+        await updateQuotationStatus(user.uid, quoteId, nextStatus, meta);
+        showToast(`Status updated to ${label}.`);
       } catch (err) {
         showToast(getReadableFirestoreError(err), 'error');
       }
     } else {
-      showToast(`Status updated to ${nextStatus} on this device.`);
+      showToast(`Status updated to ${label} on this device.`);
     }
   };
 
@@ -1237,6 +1252,7 @@ export default function App() {
             onAutoArchive={handleAutoArchive}
             onSignIn={handleSignIn}
             onOpenInvoice={() => setTab('invoice')}
+            onStatusChange={handleStatusChange}
           />
         )}
 
