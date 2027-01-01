@@ -131,17 +131,88 @@ export function parseCustomSketch(raw: string | undefined | null): SketchShape[]
   }
 }
 
-export function parseCustomSketchMode(raw: string | undefined | null): '3d' | '2d' {
+export type CustomSketchMode = '3d' | '2d' | 'photo';
+
+export function parseCustomSketchMode(raw: string | undefined | null): CustomSketchMode {
   if (!raw || typeof raw !== 'string') return '3d';
   try {
     const parsed = JSON.parse(raw) as { m?: unknown };
-    return parsed?.m === '2d' ? '2d' : '3d';
+    if (parsed?.m === '2d') return '2d';
+    if (parsed?.m === 'photo') return 'photo';
+    return '3d';
   } catch {
     return '3d';
   }
 }
 
-export function serializeCustomSketch(shapes: SketchShape[], mode: '3d' | '2d' = '3d'): string {
+export function parseCustomSketchPhoto(raw: string | undefined | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw) as { img?: unknown };
+    if (typeof parsed?.img !== 'string') return null;
+    const img = parsed.img.trim();
+    if (!/^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(img)) return null;
+    if (img.length > MAX_SKETCH_JSON_LEN - 100) return null;
+    return img;
+  } catch {
+    return null;
+  }
+}
+
+export function compressPhotoForQuote(
+  img: HTMLImageElement,
+  maxChars = MAX_SKETCH_JSON_LEN - 1200
+): string | null {
+  const natW = img.naturalWidth || 600;
+  const natH = img.naturalHeight || 400;
+  const attempts: { maxSide: number; quality: number }[] = [
+    { maxSide: 520, quality: 0.68 },
+    { maxSide: 440, quality: 0.58 },
+    { maxSide: 380, quality: 0.48 },
+    { maxSide: 320, quality: 0.40 },
+    { maxSide: 260, quality: 0.34 },
+  ];
+  for (const { maxSide, quality } of attempts) {
+    const scale = Math.min(1, maxSide / Math.max(natW, natH));
+    const cw = Math.max(1, Math.round(natW * scale));
+    const ch = Math.max(1, Math.round(natH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.drawImage(img, 0, 0, cw, ch);
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    if (dataUrl.length <= maxChars) return dataUrl;
+  }
+  return null;
+}
+
+export function serializeCustomSketch(
+  shapes: SketchShape[],
+  mode: CustomSketchMode = '3d',
+  photoDataUrl?: string | null
+): string {
+  const safePhoto =
+    typeof photoDataUrl === 'string' &&
+    /^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(photoDataUrl)
+      ? photoDataUrl
+      : undefined;
+
+  if (mode === 'photo' && safePhoto) {
+    const full = JSON.stringify({ v: 1, m: 'photo', img: safePhoto, s: shapes });
+    if (full.length <= MAX_SKETCH_JSON_LEN) return full;
+    // If strokes push it over limit, save just the photo cleanly
+    return JSON.stringify({ v: 1, m: 'photo', img: safePhoto, s: [] });
+  }
+
+  if (shapes.length === 0 && !safePhoto) return '';
+  if (safePhoto) {
+    const withPhoto = JSON.stringify({ v: 1, m: mode, img: safePhoto, s: shapes });
+    if (withPhoto.length <= MAX_SKETCH_JSON_LEN) return withPhoto;
+  }
   if (shapes.length === 0) return '';
   return JSON.stringify({ v: 1, m: mode, s: shapes });
 }

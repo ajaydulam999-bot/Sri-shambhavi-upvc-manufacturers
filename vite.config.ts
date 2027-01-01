@@ -89,7 +89,9 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          // Avoid vite-plugin-pwa's HMR dev-SW handshake when HMR is disabled (DISABLE_HMR=true),
+          // which crashes in @vite/client because the HMR transport is undefined.
+          enabled: process.env.DISABLE_HMR !== 'true',
           type: 'module',
         },
       }),

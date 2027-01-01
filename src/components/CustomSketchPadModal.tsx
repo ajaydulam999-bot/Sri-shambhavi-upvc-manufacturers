@@ -29,9 +29,12 @@ import {
   SKETCH_COLORS,
   SKETCH_LABEL_PRESETS,
   SKETCH_TEMPLATES,
+  compressPhotoForQuote,
   parseCustomSketch,
   parseCustomSketchMode,
+  parseCustomSketchPhoto,
   serializeCustomSketch,
+  type CustomSketchMode,
   type SketchShape,
   type SketchTool,
 } from '../lib/sketchTypes';
@@ -88,12 +91,15 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
   const [previewShape, setPreviewShape] = useState<SketchShape | null>(null);
   const [notice, setNotice] = useState<string>('');
   const [noticeTone, setNoticeTone] = useState<'info' | 'warn'>('warn');
-  const [viewMode, setViewMode] = useState<'draw' | '3d'>('draw');
-  const [renderStyle, setRenderStyle] = useState<'3d' | '2d'>(() =>
-    parseCustomSketchMode(initialSketch)
+  const initialMode = parseCustomSketchMode(initialSketch);
+  const initialPhoto = parseCustomSketchPhoto(initialSketch);
+  const [viewMode, setViewMode] = useState<'draw' | '3d' | 'photo'>(() =>
+    initialMode === 'photo' && initialPhoto ? 'photo' : 'draw'
   );
+  const [renderStyle, setRenderStyle] = useState<CustomSketchMode>(() => initialMode);
   const [smartSnap, setSmartSnap] = useState<boolean>(true);
-  const [bgPhotoUrl, setBgPhotoUrl] = useState<string | null>(null);
+  const [bgPhotoUrl, setBgPhotoUrl] = useState<string | null>(() => initialPhoto);
+  const [quotePhotoUrl, setQuotePhotoUrl] = useState<string | null>(() => initialPhoto);
   const [bgPhotoOpacity, setBgPhotoOpacity] = useState<number>(0.38);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -349,7 +355,10 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
 
   const clearLocalPhoto = () => {
     setBgPhotoUrl(null);
+    setQuotePhotoUrl(null);
     bgImgRef.current = null;
+    if (viewMode === 'photo') setViewMode('draw');
+    if (renderStyle === 'photo') setRenderStyle('3d');
   };
 
   const handleClose = () => {
@@ -416,9 +425,13 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
           ctx.drawImage(img, 0, 0, cw, ch);
           previewUrl = off.toDataURL('image/jpeg', 0.78);
         }
+        const compactPhoto = compressPhotoForQuote(img);
         bgImgRef.current = img;
         setBgPhotoUrl(previewUrl);
-        setViewMode('draw');
+        setQuotePhotoUrl(compactPhoto);
+        // Show the exact imported photo inside the quote preview immediately so user can quote it directly or switch to 3D CAD
+        setRenderStyle(compactPhoto ? 'photo' : '3d');
+        setViewMode(compactPhoto ? 'photo' : 'draw');
         runPhotoTrace(img);
       };
       img.src = rawUrl;
@@ -433,8 +446,18 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
   };
 
   const handleSave = () => {
+    if (renderStyle === 'photo' && quotePhotoUrl) {
+      const json = serializeCustomSketch(shapes, 'photo', quotePhotoUrl);
+      clearLocalPhoto();
+      onSave(json);
+      return;
+    }
     const finalShapes = smartSnap ? autoPerfectSketch(shapes) : shapes;
-    const json = serializeCustomSketch(finalShapes, renderStyle);
+    const json = serializeCustomSketch(
+      finalShapes,
+      renderStyle === 'photo' ? '3d' : renderStyle,
+      quotePhotoUrl
+    );
     if (!json) {
       setNoticeTone('warn');
       setNotice('Draw a layout, import a paper sketch, or tap a quick template before saving.');
@@ -444,10 +467,16 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
     onSave(json);
   };
 
-  const displayed3DSketch = useMemo(
-    () => serializeCustomSketch(smartSnap ? autoPerfectSketch(shapes) : shapes, '3d'),
-    [shapes, smartSnap]
-  );
+  const displayedPreviewSketch = useMemo(() => {
+    if (viewMode === 'photo' && quotePhotoUrl) {
+      return serializeCustomSketch(shapes, 'photo', quotePhotoUrl);
+    }
+    return serializeCustomSketch(
+      smartSnap ? autoPerfectSketch(shapes) : shapes,
+      '3d',
+      quotePhotoUrl
+    );
+  }, [shapes, smartSnap, viewMode, quotePhotoUrl]);
 
   if (!open) return null;
 
@@ -630,6 +659,20 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
             >
               3D Design
             </button>
+            {quotePhotoUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRenderStyle('photo');
+                  setViewMode('photo');
+                }}
+                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  viewMode === 'photo' ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Photo
+              </button>
+            )}
           </div>
         </div>
 
@@ -821,7 +864,7 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
 
         {/* Drafting Canvas or Live 3D CAD View */}
         <div className="flex-1 overflow-auto blueprint-grid p-3 sm:p-5 flex items-center justify-center min-h-[260px]">
-          {viewMode === '3d' ? (
+          {viewMode === '3d' || viewMode === 'photo' ? (
             <div className="w-full max-w-[460px] bg-white rounded-xl border border-slate-200 shadow-sm p-4">
               <WindowDesignSVG
                 windowType="custom-sketch"
@@ -830,7 +873,7 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
                 displayUnit={displayUnit}
                 frameColor={frameColor}
                 glassType={glassType}
-                customSketch={displayed3DSketch}
+                customSketch={displayedPreviewSketch}
                 showDimensions
               />
             </div>
@@ -952,12 +995,26 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
               </span>
             ) : (
               <span>
-                Converts automatically to <strong>{renderStyle === '3d' ? '3D CAD Design' : '2D Sketch'}</strong> inside your quote &amp; PDF.
+                Shows as{' '}
+                <strong>
+                  {renderStyle === 'photo'
+                    ? 'Imported Photo'
+                    : renderStyle === '3d'
+                    ? '3D CAD Design'
+                    : '2D Sketch'}
+                </strong>{' '}
+                inside your quote &amp; PDF.
               </span>
             )}
             <button
               type="button"
-              onClick={() => setRenderStyle((s) => (s === '3d' ? '2d' : '3d'))}
+              onClick={() =>
+                setRenderStyle((s) => {
+                  if (s === '3d') return '2d';
+                  if (s === '2d' && quotePhotoUrl) return 'photo';
+                  return '3d';
+                })
+              }
               className="px-2 py-0.5 text-[10px] font-bold rounded border border-slate-300 bg-white text-[#003371] hover:bg-slate-100"
             >
               Output: {renderStyle.toUpperCase()}
@@ -977,7 +1034,7 @@ export const CustomSketchPadModal: React.FC<CustomSketchPadModalProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#003371] rounded-lg hover:bg-[#002657] transition-colors"
             >
               <Check className="w-3.5 h-3.5" />
-              Use 3D Design
+              {renderStyle === 'photo' && quotePhotoUrl ? 'Use Photo in Quote' : 'Use 3D Design'}
             </button>
           </div>
         </div>

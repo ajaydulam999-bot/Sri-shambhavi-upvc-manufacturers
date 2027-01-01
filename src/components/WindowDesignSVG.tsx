@@ -11,7 +11,12 @@ import {
   type ProfileSeries,
   type WindowType,
 } from '../types';
-import { parseCustomSketch, parseCustomSketchMode } from '../lib/sketchTypes';
+import {
+  parseCustomSketch,
+  parseCustomSketchMode,
+  parseCustomSketchPhoto,
+} from '../lib/sketchTypes';
+import { autoPerfectSketch } from '../lib/sketchSmartSnap';
 
 export interface WindowDesignProps {
   windowType: WindowType;
@@ -965,8 +970,55 @@ export const WindowDesignSVG: React.FC<WindowDesignProps> = ({
       }
 
       case 'custom-sketch': {
-        const shapes = parseCustomSketch(customSketch);
+        const rawShapes = parseCustomSketch(customSketch);
         const mode = parseCustomSketchMode(customSketch);
+        const photoUrl = parseCustomSketchPhoto(customSketch);
+
+        if ((mode === 'photo' && photoUrl) || (rawShapes.length === 0 && photoUrl)) {
+          const sxPhoto = (vx: number) => innerX + (vx / 100) * innerW;
+          const syPhoto = (vy: number) => mainY + (vy / 100) * mainH;
+          const overlayLabels = rawShapes.filter((s): s is Extract<typeof s, { t: 'x' }> => s.t === 'x');
+          return (
+            <g>
+              <rect x={innerX} y={mainY} width={innerW} height={mainH} fill="#FFFFFF" />
+              <image
+                href={photoUrl}
+                x={innerX + 2}
+                y={mainY + 2}
+                width={Math.max(2, innerW - 4)}
+                height={Math.max(2, mainH - 4)}
+                preserveAspectRatio="xMidYMid contain"
+              />
+              {!compact &&
+                overlayLabels.map((lbl, i) => (
+                  <g key={`pl-${i}`}>
+                    <rect
+                      x={sxPhoto(lbl.x) - Math.max(18, lbl.s.length * 3.6)}
+                      y={syPhoto(lbl.y) - 8}
+                      width={Math.max(36, lbl.s.length * 7.2)}
+                      height={16}
+                      rx={3}
+                      fill="rgba(255,255,255,0.9)"
+                      stroke="rgba(0,51,113,0.35)"
+                      strokeWidth={0.75}
+                    />
+                    <text
+                      x={sxPhoto(lbl.x)}
+                      y={syPhoto(lbl.y) + 3.2}
+                      textAnchor="middle"
+                      fontSize={9}
+                      fontWeight="700"
+                      fill={lbl.c}
+                    >
+                      {lbl.s}
+                    </text>
+                  </g>
+                ))}
+            </g>
+          );
+        }
+
+        const shapes = mode === '2d' ? rawShapes : autoPerfectSketch(rawShapes);
         if (shapes.length === 0) {
           return (
             <g>

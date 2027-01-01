@@ -29,10 +29,13 @@ import {
 import {
   EXTRA_HARDWARE_CHIPS,
   HARDWARE_CATALOG,
+  HARDWARE_CATEGORIES,
+  addCustomHardwareToSpec,
   getMatchedHardwareItems,
   getRecommendedHardwareSpec,
   isHardwareItemSelected,
   toggleHardwareItemInSpec,
+  type HardwareCategory,
 } from '../lib/hardwareCatalog';
 import {
   GLASS_FINISH_CATALOG,
@@ -153,6 +156,8 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
   const [customGrillRate, setCustomGrillRate] = useState<string>('');
   const [customExhaustFlat, setCustomExhaustFlat] = useState<string>('');
   const [sketchPadOpen, setSketchPadOpen] = useState<boolean>(false);
+  const [hwCategory, setHwCategory] = useState<'all' | HardwareCategory>('all');
+  const [customHwInput, setCustomHwInput] = useState<string>('');
   const [draft, setDraft] = useState(() => {
     const last = items[items.length - 1];
     return createDraft(
@@ -212,25 +217,28 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
     const nextH = editingId ? draft.heightMm : meta.defaultHeightMm;
     const nextCode = editingId ? draft.code : getNextWindowCode(items, type);
 
+    const autoMesh =
+      type === 'sliding-3' || type === 'sliding-2-5'
+        ? true
+        : meta.supportsMesh
+        ? draft.hasMesh
+        : false;
+    let nextHw = !editingId && autoHardware ? getRecommendedHardwareSpec(type) : draft.hardwareSpec;
+    if (!editingId && autoHardware && autoMesh && !nextHw.toLowerCase().includes('mesh roller')) {
+      nextHw = addCustomHardwareToSpec(nextHw, 'Mesh Roller (Nylon/SS)');
+    }
+
     setDraft((prev) => ({
       ...prev,
       windowType: type,
       code: nextCode,
       widthMm: nextW,
       heightMm: nextH,
-      hasMesh:
-        type === 'sliding-3' || type === 'sliding-2-5'
-          ? true
-          : meta.supportsMesh
-          ? prev.hasMesh
-          : false,
+      hasMesh: autoMesh,
       hasExhaustCutout: meta.supportsExhaust ? prev.hasExhaustCutout : false,
       hasTopFixed: editingId ? prev.hasTopFixed : type === 'sliding-fixed-top',
       hasBottomFixed: editingId ? prev.hasBottomFixed : type === 'sliding-fixed-bottom',
-      hardwareSpec:
-        !editingId && autoHardware
-          ? getRecommendedHardwareSpec(type)
-          : prev.hardwareSpec,
+      hardwareSpec: nextHw,
     }));
     syncDraftDimensions(nextW, nextH, draft.displayUnit);
     if (type === 'custom-sketch') {
@@ -939,14 +947,28 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
               </datalist>
             </div>
 
-            {/* Visual 3D Hardware Picker (Locks / Handles / Rollers / Hinges) */}
-            <div className="space-y-2">
+            {/* Visual RHYLON Hardware Catalog Picker (Auto-matched + Custom Add) */}
+            <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-medium text-slate-600">
-                  Hardware, Locks & Handles (Auto-Matched 3D)
+                  RHYLON Hardware Catalog (Auto-Matched to Door / Window)
                 </label>
-                <div className="flex items-center gap-3">
-                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#003371] cursor-pointer">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      let nextHw = getRecommendedHardwareSpec(draft.windowType);
+                      if (draft.hasMesh && nextHw && !nextHw.toLowerCase().includes('mesh roller')) {
+                        nextHw = addCustomHardwareToSpec(nextHw, 'Mesh Roller (Nylon/SS)');
+                      }
+                      setAutoHardware(true);
+                      setDraft((p) => ({ ...p, hardwareSpec: nextHw }));
+                    }}
+                    className="text-[10px] font-semibold text-[#003371] hover:underline"
+                  >
+                    Apply Auto
+                  </button>
+                  <label className="inline-flex items-center gap-1 text-[11px] font-medium text-[#003371] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={autoHardware}
@@ -954,10 +976,11 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
                         const checked = e.target.checked;
                         setAutoHardware(checked);
                         if (checked && !editingId) {
-                          setDraft((p) => ({
-                            ...p,
-                            hardwareSpec: getRecommendedHardwareSpec(p.windowType),
-                          }));
+                          let nextHw = getRecommendedHardwareSpec(draft.windowType);
+                          if (draft.hasMesh && nextHw && !nextHw.toLowerCase().includes('mesh roller')) {
+                            nextHw = addCustomHardwareToSpec(nextHw, 'Mesh Roller (Nylon/SS)');
+                          }
+                          setDraft((p) => ({ ...p, hardwareSpec: nextHw }));
                         }
                       }}
                       className="accent-[#003371]"
@@ -979,56 +1002,146 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {HARDWARE_CATALOG.map((hw) => {
-                  const selected = isHardwareItemSelected(draft.hardwareSpec, hw);
-                  return (
-                    <button
-                      key={hw.id}
-                      type="button"
-                      onClick={() =>
-                        setDraft((p) => ({
-                          ...p,
-                          hardwareSpec: toggleHardwareItemInSpec(p.hardwareSpec, hw),
-                        }))
-                      }
-                      className={`relative text-left rounded-lg border p-2 transition-all flex flex-col gap-1.5 ${
-                        selected
-                          ? 'border-[#003371] bg-[#003371]/[0.05] ring-1 ring-[#003371]/30'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      {selected && (
-                        <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#003371] text-white flex items-center justify-center shadow-sm">
-                          <Check className="w-3 h-3" />
-                        </span>
-                      )}
-                      <div className="w-full aspect-square max-h-20 bg-white rounded-md border border-slate-100 flex items-center justify-center overflow-hidden p-1">
+              {/* Selected Hardware Pills with real catalog thumbnails */}
+              {(() => {
+                const matched = getMatchedHardwareItems(draft.hardwareSpec);
+                if (matched.length === 0) return null;
+                return (
+                  <div className="flex flex-wrap gap-1.5 p-2 bg-[#F7F9FC] border border-slate-200 rounded-lg">
+                    {matched.map((hw) => (
+                      <button
+                        key={`sel-${hw.id}`}
+                        type="button"
+                        onClick={() =>
+                          setDraft((p) => ({
+                            ...p,
+                            hardwareSpec: toggleHardwareItemInSpec(p.hardwareSpec, hw),
+                          }))
+                        }
+                        title={`Remove ${hw.name}`}
+                        className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 bg-white border border-[#003371]/35 rounded-md text-[10px] font-semibold text-[#003371] hover:bg-red-50 hover:border-red-300 hover:text-red-700 transition-colors"
+                      >
                         <img
                           src={hw.imageUrl}
                           alt={hw.name}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-contain"
+                          className="w-5 h-5 object-contain rounded-sm bg-white border border-slate-100"
                         />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-bold uppercase tracking-wide text-[#99793D] leading-tight">
-                          {hw.categoryLabel}
+                        <span>{hw.shortLabel}</span>
+                        <span className="text-[11px] leading-none opacity-70">×</span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
+
+              {/* Category Filter Tabs */}
+              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                {HARDWARE_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setHwCategory(cat.id)}
+                    className={`px-2.5 py-1 text-[10px] font-semibold rounded-md border whitespace-nowrap shrink-0 transition-colors ${
+                      hwCategory === cat.id
+                        ? 'bg-[#003371] text-white border-[#003371]'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Scrollable Real RHYLON Catalog Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-64 overflow-y-auto pr-1">
+                {HARDWARE_CATALOG.filter((hw) => hwCategory === 'all' || hw.category === hwCategory).map(
+                  (hw) => {
+                    const selected = isHardwareItemSelected(draft.hardwareSpec, hw);
+                    return (
+                      <button
+                        key={hw.id}
+                        type="button"
+                        onClick={() =>
+                          setDraft((p) => ({
+                            ...p,
+                            hardwareSpec: toggleHardwareItemInSpec(p.hardwareSpec, hw),
+                          }))
+                        }
+                        className={`relative text-left rounded-lg border p-2 transition-all flex flex-col gap-1.5 ${
+                          selected
+                            ? 'border-[#003371] bg-[#003371]/[0.05] ring-1 ring-[#003371]/30'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        {selected && (
+                          <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#003371] text-white flex items-center justify-center shadow-sm">
+                            <Check className="w-3 h-3" />
+                          </span>
+                        )}
+                        <div className="w-full aspect-square max-h-20 bg-white rounded-md border border-slate-100 flex items-center justify-center overflow-hidden p-1">
+                          <img
+                            src={hw.imageUrl}
+                            alt={hw.name}
+                            loading="lazy"
+                            className="w-full h-full object-contain"
+                          />
                         </div>
-                        <div
-                          className={`text-[11px] font-semibold leading-tight mt-0.5 ${
-                            selected ? 'text-[#003371]' : 'text-slate-800'
-                          }`}
-                        >
-                          {hw.shortLabel}
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-bold uppercase tracking-wide text-[#99793D] leading-tight">
+                            {hw.categoryLabel}
+                          </div>
+                          <div
+                            className={`text-[11px] font-semibold leading-tight mt-0.5 ${
+                              selected ? 'text-[#003371]' : 'text-slate-800'
+                            }`}
+                          >
+                            {hw.shortLabel}
+                          </div>
+                          <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                            {hw.bestFor}
+                          </div>
                         </div>
-                        <div className="text-[10px] text-slate-500 truncate mt-0.5">
-                          {hw.bestFor}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+
+              {/* Manual Custom Customer Hardware Quick-Add */}
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={customHwInput}
+                  onChange={(e) => setCustomHwInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && customHwInput.trim()) {
+                      e.preventDefault();
+                      setDraft((p) => ({
+                        ...p,
+                        hardwareSpec: addCustomHardwareToSpec(p.hardwareSpec, customHwInput),
+                      }));
+                      setCustomHwInput('');
+                    }
+                  }}
+                  placeholder="Add custom hardware (e.g., Brown Handle, 1.5mm GI)..."
+                  className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#003371]/25 focus:border-[#003371]"
+                />
+                <button
+                  type="button"
+                  disabled={!customHwInput.trim()}
+                  onClick={() => {
+                    setDraft((p) => ({
+                      ...p,
+                      hardwareSpec: addCustomHardwareToSpec(p.hardwareSpec, customHwInput),
+                    }));
+                    setCustomHwInput('');
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#003371] rounded-lg hover:bg-[#002657] disabled:opacity-40 shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add
+                </button>
               </div>
 
               <input
@@ -1036,7 +1149,7 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
                 maxLength={200}
                 value={draft.hardwareSpec}
                 onChange={(e) => setDraft((p) => ({ ...p, hardwareSpec: e.target.value }))}
-                placeholder="Selected hardware or custom brand/finish (e.g., Touch Lock · Matte Black)"
+                placeholder="Selected hardware summary (saved directly in quote & PDF)"
                 className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#003371]/25 focus:border-[#003371]"
               />
 
@@ -1057,8 +1170,7 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
                               .join(' · ');
                             return { ...p, hardwareSpec: cleaned };
                           }
-                          const next = current ? `${current} · ${chip}` : chip;
-                          return { ...p, hardwareSpec: next.slice(0, 200) };
+                          return { ...p, hardwareSpec: addCustomHardwareToSpec(current, chip) };
                         });
                       }}
                       className={`px-2 py-1 text-[10px] font-medium rounded border transition-colors ${
@@ -1086,7 +1198,21 @@ export const WindowDesignerPanel: React.FC<WindowDesignerPanelProps> = ({
                     <input
                       type="checkbox"
                       checked={draft.hasMesh}
-                      onChange={(e) => setDraft((p) => ({ ...p, hasMesh: e.target.checked }))}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setDraft((p) => {
+                          let hw = p.hardwareSpec;
+                          if (autoHardware && checked && !hw.toLowerCase().includes('mesh roller')) {
+                            hw = addCustomHardwareToSpec(hw, 'Mesh Roller (Nylon/SS)');
+                          } else if (autoHardware && !checked) {
+                            hw = hw
+                              .split(/\s*[·,]\s*/)
+                              .filter((part) => !part.toLowerCase().includes('mesh roller'))
+                              .join(' · ');
+                          }
+                          return { ...p, hasMesh: checked, hardwareSpec: hw };
+                        });
+                      }}
                       className="accent-[#003371]"
                     />
                     <span className="text-slate-700 font-medium">Mosquito Mesh</span>
